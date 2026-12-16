@@ -1,0 +1,2 @@
+# CoTerm
+Super AI Terminal
