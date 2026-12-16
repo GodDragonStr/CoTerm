@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](https://github.com/GodDragonStr/CoTerm)
 [![GitHub stars](https://img.shields.io/github/stars/GodDragonStr/CoTerm?style=social)](https://github.com/GodDragonStr/CoTerm/stargazers)
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | **Русский**
+[简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | **Русский**
 
 CoTerm — это AI-нативный настольный терминал. Он поддерживает SSH / Telnet / последовательную консоль / локальную оболочку / FTP / SFTP и содержит встроенный **сервер MCP (Model Context Protocol)**, позволяя людям и AI-агентам работать в одной терминальной сессии. Также доступны запись и воспроизведение сессий, экспорт отчётов, плагины подсветки синтаксиса и граф инженерной активности.
 
@@ -114,4 +114,4 @@ Issues и Pull Requests приветствуются. Пожалуйста, сн
 
 CoTerm — независимый открытый проект; он не связан с ZTE, Huawei или другими производителями и не поддерживается ими. Названия и товарные знаки принадлежат их владельцам.
 
-> Перевод предоставлен для удобства; основным является [README на китайском](README.md).
+> Перевод предоставлен для удобства; основным является [README на английском](README.md).

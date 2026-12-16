@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](https://github.com/GodDragonStr/CoTerm)
 [![GitHub stars](https://img.shields.io/github/stars/GodDragonStr/CoTerm?style=social)](https://github.com/GodDragonStr/CoTerm/stargazers)
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | **한국어** | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
+[简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | **한국어** | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
 CoTerm은 AI 네이티브 데스크톱 터미널입니다. SSH / Telnet / 시리얼 콘솔 / 로컬 셸 / FTP / SFTP를 지원하며 **MCP(Model Context Protocol) 서버**를 내장해 사람과 AI 에이전트가 같은 터미널 세션에서 협업할 수 있습니다. 세션 기록 및 재생, 보고서 내보내기, 구문 강조 플러그인, 엔지니어링 활동 그래프도 제공합니다.
 
@@ -114,4 +114,4 @@ COTERM_HOST=… COTERM_PORT=… COTERM_USER=… COTERM_PASS=… npx vitest run s
 
 CoTerm은 독립 오픈 소스 프로젝트로 ZTE, Huawei 등 어떤 벤더와도 제휴하거나 보증받지 않습니다. 언급된 벤더 이름과 상표는 각 소유자의 자산입니다.
 
-> 이 번역은 편의를 위해 제공됩니다. 기준 문서는 [중국어 README](README.md)입니다.
+> 이 번역은 편의를 위해 제공됩니다. 기준 문서는 [영어 README](README.md)입니다.

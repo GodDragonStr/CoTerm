@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](https://github.com/GodDragonStr/CoTerm)
 [![GitHub stars](https://img.shields.io/github/stars/GodDragonStr/CoTerm?style=social)](https://github.com/GodDragonStr/CoTerm/stargazers)
 
-[简体中文](README.md) | [English](README.en.md) | **日本語** | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
+[简体中文](README.zh-CN.md) | [English](README.md) | **日本語** | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
 CoTerm は AI ネイティブなデスクトップ端末です。SSH / Telnet / シリアルコンソール / ローカルシェル / FTP / SFTP に対応し、**MCP（Model Context Protocol）サーバー**を内蔵しているため、人と AI エージェントが同じ端末セッションで協働できます。セッションの記録・再生、レポート出力、構文ハイライトプラグイン、エンジニアリング活動グラフも備えています。
 
@@ -114,4 +114,4 @@ Issue と Pull Request を歓迎します。まず [CONTRIBUTING.md](CONTRIBUTIN
 
 CoTerm は独立したオープンソースプロジェクトであり、ZTE、Huawei その他のベンダーとは提携・推奨関係にありません。記載されているベンダー名および商標は各所有者に帰属します。
 
-> この翻訳は便宜のために提供するものです。正式な基準は[中国語 README](README.md)です。
+> この翻訳は便宜のために提供するものです。正式な基準は[英語 README](README.md)です。

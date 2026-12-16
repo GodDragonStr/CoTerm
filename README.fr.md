@@ -11,7 +11,7 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](https://github.com/GodDragonStr/CoTerm)
 [![GitHub stars](https://img.shields.io/github/stars/GodDragonStr/CoTerm?style=social)](https://github.com/GodDragonStr/CoTerm/stargazers)
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | **Français** | [Español](README.es.md) | [Русский](README.ru.md)
+[简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | **Français** | [Español](README.es.md) | [Русский](README.ru.md)
 
 CoTerm est un terminal de bureau natif pour l'IA. Il prend en charge SSH / Telnet / console série / shell local / FTP / SFTP et embarque un **serveur MCP (Model Context Protocol)**, permettant aux humains et aux agents IA de travailler dans la même session de terminal. Il offre également l'enregistrement et la relecture des sessions, l'export de rapports, des plugins de coloration syntaxique et un graphe d'activité d'ingénierie.
 
@@ -114,4 +114,4 @@ Les icônes d'application se trouvent dans [`assets/icons`](assets/icons), les l
 
 CoTerm est un projet open source indépendant, sans affiliation ni approbation de ZTE, Huawei ou d'un autre fournisseur ; les noms et marques cités appartiennent à leurs propriétaires respectifs.
 
-> Cette traduction est fournie pour convenance ; le [README chinois](README.md) fait référence.
+> Cette traduction est fournie pour convenance ; le [README anglais](README.md) fait référence.
