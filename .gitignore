@@ -1,0 +1,13 @@
+node_modules/
+dist/
+out/
+.cache/
+test-results/
+playwright-report/
+.probe-isis/
+.superpowers/
+*.log
+.DS_Store
+.env
+.env.*
+*.local

@@ -1,0 +1,15 @@
+{
+  "name": "@coterm/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "iconv-lite": "^0.6.3",
+    "strip-ansi": "^7.1.0"
+  }
+}

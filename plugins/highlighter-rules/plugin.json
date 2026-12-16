@@ -1,0 +1,10 @@
+{
+  "id": "highlighter-rules",
+  "name": "正则高亮",
+  "version": "0.1.0",
+  "description": "原生高亮插件：按正则规则标注设备输出重点（错误/告警/成功/关键字）",
+  "entry": { "command": "node", "args": ["index.mjs"] },
+  "capabilities": ["terminal.highlight"],
+  "activation": "onSession",
+  "limits": { "maxCallMs": 5000, "maxMemoryMb": 128 }
+}

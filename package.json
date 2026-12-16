@@ -1,0 +1,62 @@
+{
+  "name": "coterm",
+  "version": "0.1.0",
+  "description": "CoTerm — Super AI Terminal: an AI-native desktop terminal with a built-in MCP server, session replay, plugins and multi-protocol connectivity.",
+  "license": "MIT",
+  "author": "Hairui Gao",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GodDragonStr/CoTerm.git"
+  },
+  "homepage": "https://github.com/GodDragonStr/CoTerm#readme",
+  "bugs": {
+    "url": "https://github.com/GodDragonStr/CoTerm/issues"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "test": "vitest run",
+    "typecheck": "tsc -b --pretty false",
+    "probe:electron": "node scripts/probe-electron.mjs",
+    "package": "node scripts/package.mjs",
+    "test:all": "npm run test --workspaces --if-present",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && electron out/app/main.cjs",
+    "quickstart": "sh scripts/quickstart.sh"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.4",
+    "@eslint/js": "^9.15.0",
+    "@playwright/test": "^1.49.0",
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.0.1",
+    "@types/node": "^22.9.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "electron": "^30.5.1",
+    "esbuild": "^0.24.0",
+    "eslint": "^9.15.0",
+    "ftp-srv": "^4.6.3",
+    "jsdom": "^25.0.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.6.3",
+    "typescript-eslint": "^8.15.0",
+    "vitest": "^2.1.5"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "main": "out/app/main.cjs",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/ftp": "^0.3.36",
+    "ftp": "^0.3.10"
+  }
+}

@@ -1,0 +1,190 @@
+[
+  {
+    "pattern": "^\\d{2}:\\d{2}:\\d{2}\\s+\\w+.*\\d{4}\\s*$",
+    "style": {
+      "fg": "#8A8A8A"
+    },
+    "remark": "时间行：show zx 等命令首行的时间戳"
+  },
+  {
+    "pattern": "^[A-Za-z][\\w.\\-]*(?:\\([\\w.\\-]+\\))?[#>](?=\\s|$|[A-Za-z0-9])",
+    "style": {
+      "fg": "#00D7AF",
+      "bold": true
+    },
+    "remark": "ZTE/通用提示符：M6000-3S-D07D3-83.60#、rp1(config-isis-0)#"
+  },
+  {
+    "pattern": "^[<\\[][^>\\]\\s]+[>\\]]",
+    "style": {
+      "fg": "#00D7AF",
+      "bold": true
+    },
+    "remark": "华为提示符：<Huawei>、[Huawei-GigabitEthernet0/0/1]"
+  },
+  {
+    "pattern": "^\\[[^\\]\\n]*,[^\\]\\n]*\\]\\s*:?\\s*$",
+    "style": {
+      "fg": "#FFAA00",
+      "bold": true
+    },
+    "remark": "单板/槽位信息头：[MPUF, shelf 0, slot 20]:"
+  },
+  {
+    "pattern": "----\\s*More\\s*----",
+    "style": {
+      "fg": "#FFFFFF",
+      "bg": "#444444",
+      "bold": true
+    },
+    "remark": "分页提示：---- More ----"
+  },
+  {
+    "pattern": "(Error|错误|Unrecognized|Wrong parameter|Incomplete command|Ambiguous command|Too many parameters|not found|Failed|failed|invalid|Invalid|%Error|DENIED|denied)",
+    "flags": "i",
+    "style": {
+      "fg": "#FF5555",
+      "bold": true
+    },
+    "remark": "错误信息"
+  },
+  {
+    "pattern": "(Warning|Info:|Note:|%Warning)",
+    "flags": "i",
+    "style": {
+      "fg": "#FFAA00",
+      "bold": true
+    },
+    "remark": "告警/提示信息"
+  },
+  {
+    "pattern": "\\b[A-Za-z][A-Za-z0-9]*(?:-\\d+)?(?:/\\d+)+(?:\\.\\d+)?\\b",
+    "style": {
+      "fg": "#87CEFA"
+    },
+    "remark": "带槽位接口：xgei-0/2/0/16.00000100、GE0/0/1、MPU-0/20/0"
+  },
+  {
+    "pattern": "\\b(?:Eth-Trunk|Vlanif|LoopBack|Tunnel|NULL|MEth|Smartgroup|Vlan)\\d+\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#87CEFA"
+    },
+    "remark": "无斜杠接口：Eth-Trunk1、Vlanif100、LoopBack0、smartgroup1"
+  },
+  {
+    "pattern": "\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?:/\\d{1,2})?\\b",
+    "style": {
+      "fg": "#7FFFD4"
+    },
+    "remark": "IPv4 地址/掩码"
+  },
+  {
+    "pattern": "\\b(?:[0-9a-fA-F]{4}-){2}[0-9a-fA-F]{4}\\b|\\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\\b",
+    "style": {
+      "fg": "#DA70D6"
+    },
+    "remark": "MAC 地址"
+  },
+  {
+    "pattern": "\\b\\d{4}[-/]\\d{2}[-/]\\d{2}\\b|\\b\\d{2}:\\d{2}:\\d{2}\\b",
+    "style": {
+      "fg": "#B0C4DE"
+    },
+    "remark": "日期与时间：2026/11/07 02:10:52、20:07:54"
+  },
+  {
+    "pattern": "[Vv]\\d+(?:\\.\\d+)+",
+    "style": {
+      "fg": "#FFB6C1"
+    },
+    "remark": "版本号：V15.20.10、v4.00.10、V0.12"
+  },
+  {
+    "pattern": "\\b(?:shelf|slot|chassis|board|subslot)\\s+\\d+\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FFA500"
+    },
+    "remark": "槽位/子架：shelf 0、slot 20"
+  },
+  {
+    "pattern": "\\brp\\d+\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FF69B4",
+      "bold": true
+    },
+    "remark": "主控 rp：rp1、rp2"
+  },
+  {
+    "pattern": "\\b(?:MPU|PFU|SFU|LPU|MPUF|PFUE|MSC)[\\w-]*\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FF8C00"
+    },
+    "remark": "单板型号：MPU-1A、PFU-410-B2、MPUF、MSC"
+  },
+  {
+    "pattern": "\\b[\\d,]+(?:\\.\\d+)?\\s*(?:Bytes|Kbytes|Mbytes|Gbytes|KB|MB|GB|bps|Mbps|Gbps)\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#20B2AA"
+    },
+    "remark": "容量/速率：819,200 Mbytes、420,988,379 Bytes、9,600 bps"
+  },
+  {
+    "pattern": "\\b\\d+(?:\\.\\d+)?%",
+    "style": {
+      "fg": "#FFD700"
+    },
+    "remark": "百分比"
+  },
+  {
+    "pattern": "\\b\\d+\\s+(?:day|hour|minute|second)\\(s\\)",
+    "flags": "i",
+    "style": {
+      "fg": "#00CED1"
+    },
+    "remark": "运行时长：0 day(s), 14 hour(s)"
+  },
+  {
+    "pattern": "\\b(?:UP|Active|Selected)\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#00FF00"
+    },
+    "remark": "正常状态：UP、Active、Selected"
+  },
+  {
+    "pattern": "\\b(?:DOWN|Inactive|Unselected)\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FF5555"
+    },
+    "remark": "异常状态：DOWN、Inactive、Unselected"
+  },
+  {
+    "pattern": "\\b(?:display|show|undo|interface|system-view|sysname|route-static|ospf|isis|bgp|acl|nat|vlan|stp|user-interface|quit|return|save|reset|ping|tracert|debug|commit|terminal|shutdown|telnet|ssh)\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FFD700"
+    },
+    "remark": "命令关键字"
+  },
+  {
+    "pattern": "\\b(?:ZXR10|ZXROS|ZTE|Huawei|M6000|T8000|T6000|NE40E?|NE80E?)\\b",
+    "flags": "i",
+    "style": {
+      "fg": "#FF6347"
+    },
+    "remark": "厂商/产品名"
+  },
+  {
+    "pattern": "^[#!]+\\s*$",
+    "style": {
+      "fg": "#666666"
+    },
+    "remark": "配置分隔行：# / !"
+  }
+]

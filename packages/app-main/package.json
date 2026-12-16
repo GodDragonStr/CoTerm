@@ -1,0 +1,11 @@
+{
+  "name": "@coterm/app-main",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@coterm/core": "*",
+    "@coterm/transport-serial": "*",
+    "@coterm/transport-telnet": "*"
+  }
+}

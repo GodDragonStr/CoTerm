@@ -1,0 +1,108 @@
+
+Warning: Telnet is not a secure protocol, and it is recommended to use SSH.
+
+Username:bob
+Password:
+
+        **********************************************
+        Welcome to ZXR10 Carrier-Class High-end Router
+        **********************************************
+
+Login at 16:34:25 11-17-2026 from 203.0.113.251 through TELNET.
+The last successful login was performed at 16:33:35 11-17-2026 from 203.0.113.25
+1 through TELNET. Afterwards, 0 authentication failure occurred.
+rp2#show version
+ZXR10 M6000-3S
+ZTE ZXR10 Software, Version: T8000v4.00.10(develop), Release software
+Copyright (c) 2026 by ZTE Corporation
+Built on 2026/11/07 02:10:52
+System image file is <sysdisk0: verset/ZXROSNGV15.20.10_daily__router_default_re
+l.set>, file size is 420,988,379 Bytes
+System image is loaded from local
+System uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+[MPUF, shelf 0, slot 20]:
+Board Name        : MPU-1A
+System BaudRate   : 9,600 bps
+MPU-0/20/0, MSC:
+Bootrom Version :  V0.12
+Creation Date   :  2000/01/01 00:00:01
+System Nvram    :  8,192 bytes
+System Memory   :  819,200 Mbytes
+System Flash    :  0 Mbytes
+Uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+[PFUE, shelf 0, slot 1]:
+Board Name        : PFU-410-B2
+PFU-0/1/0:
+ --More--         Bootrom Version :  V0.02
+Creation Date   :  2000/01/01 00:00:01
+System Nvram    :  8,192 bytes
+System Memory   :  8,192 Mbytes
+System Flash    :  0 Mbytes
+Uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+<GE48D, shelf 0, slot 1, cardID 0>:
+Card Name: 48GE-RJ45
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+<FEIME, shelf 0, slot 1, cardID 1>:
+Card Name: 16FE-RJ45
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+<P192QA, shelf 0, slot 1, cardID 2>:
+Card Name: S-2OC192-XFP-O
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+rp2#terminal length 0
+rp2#show version
+ZXR10 M6000-3S
+ZTE ZXR10 Software, Version: T8000v4.00.10(develop), Release software
+Copyright (c) 2026 by ZTE Corporation
+Built on 2026/11/07 02:10:52
+System image file is <sysdisk0: verset/ZXROSNGV15.20.10_daily__router_default_re
+l.set>, file size is 420,988,379 Bytes
+System image is loaded from local
+System uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+[MPUF, shelf 0, slot 20]:
+Board Name        : MPU-1A
+System BaudRate   : 9,600 bps
+MPU-0/20/0, MSC:
+Bootrom Version :  V0.12
+Creation Date   :  2000/01/01 00:00:01
+System Nvram    :  8,192 bytes
+System Memory   :  819,200 Mbytes
+System Flash    :  0 Mbytes
+Uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+[PFUE, shelf 0, slot 1]:
+Board Name        : PFU-410-B2
+PFU-0/1/0:
+Bootrom Version :  V0.02
+Creation Date   :  2000/01/01 00:00:01
+System Nvram    :  8,192 bytes
+System Memory   :  8,192 Mbytes
+System Flash    :  0 Mbytes
+Uptime is 0 day(s), 15 hour(s), 55 minute(s)
+
+<GE48D, shelf 0, slot 1, cardID 0>:
+Card Name: 48GE-RJ45
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+<FEIME, shelf 0, slot 1, cardID 1>:
+Card Name: 16FE-RJ45
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+<P192QA, shelf 0, slot 1, cardID 2>:
+Card Name: S-2OC192-XFP-O
+Uptime is 0 day(s), 15 hour(s), 53 minute(s)
+
+rp2#terminal width 120
+rp2#screen-length 0
+screen-length 0
+  ^
+%Error 140303: Invalid input detected at '^' marker.
+rp2#show clock
+16:34:28 UTC Tue Nov 17 2026
+rp2#exit
