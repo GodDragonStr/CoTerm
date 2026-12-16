@@ -1,5 +1,16 @@
 # CoTerm · Super AI Terminal
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Electron](https://img.shields.io/badge/Electron-30-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![MCP](https://img.shields.io/badge/MCP-ready-6E56CF)](https://modelcontextprotocol.io/)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/GodDragonStr/CoTerm/releases)
+[![Platform](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey)](https://github.com/GodDragonStr/CoTerm)
+[![GitHub stars](https://img.shields.io/github/stars/GodDragonStr/CoTerm?style=social)](https://github.com/GodDragonStr/CoTerm/stargazers)
+
+**简体中文** | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
+
 CoTerm 是一个 AI 原生桌面终端：支持 SSH / Telnet / 串口 / 本地 Shell / FTP / SFTP，内置 **MCP（Model Context Protocol）服务**，让人和 AI Agent 在同一个终端会话里协同工作；同时提供会话录制与回放、报告导出、语法高亮插件和工程活动图谱。
 
 > **English:** CoTerm is an AI-native desktop terminal built on Electron and xterm.js. It supports SSH, Telnet, serial consoles, local shells and FTP/SFTP, records and replays sessions, and ships with a local MCP server so AI agents can drive the same terminal a human is watching — with dangerous-command approval and full audit trails.
