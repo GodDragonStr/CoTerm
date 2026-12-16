@@ -2,11 +2,12 @@
 
 ## Concept
 
-The CoTerm mark is a pair of terminal prompt chevrons facing each other — `>` and `<` — with a shared cursor between them:
+The CoTerm mark is intentionally minimal. Every shape carries meaning, and there are no decorative lines:
 
-- **Left chevron (cyan → blue)**: the human. A solid, continuous stroke.
-- **Center cursor (ice white)**: the shared terminal where both operators work.
-- **Right chevron (violet → indigo)**: the AI agent. Marked with two glowing node dots, like connected circuit endpoints.
+- **Rounded square plate**: the application window / terminal panel.
+- **Left chevron `>` (cyan → blue)**: the human.
+- **Center cursor `|` (ice white)**: the shared terminal cursor where both operators work.
+- **Right chevron `<` (violet → indigo)**: the AI agent.
 
 Read together the mark forms `>|<`: human and agent pointing at the same session, on the same terminal.
 
