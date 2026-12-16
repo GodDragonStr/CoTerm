@@ -22,7 +22,7 @@
       <stop offset="0.5" stop-color="#22d3ee"/>
       <stop offset="1" stop-color="#3b82f6"/>
     </linearGradient>
-    <linearGradient id="agent" x1="0.1" y1="0.05" x2="0.85" y2="0.95">
+    <linearGradient id="agent" gradientUnits="userSpaceOnUse" x1="700" y1="330" x2="700" y2="690">
       <stop offset="0" stop-color="#f0abfc"/>
       <stop offset="0.5" stop-color="#a855f7"/>
       <stop offset="1" stop-color="#6366f1"/>
@@ -47,8 +47,13 @@
   <path d="M286 326 L428 512 L286 698" fill="none" stroke="url(#human)" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
   <!-- 共享终端光标：白色 | -->
   <rect x="497" y="402" width="30" height="220" rx="15" fill="url(#cursor)"/>
-  <!-- AI Agent：紫色 < -->
-  <path d="M738 326 L596 512 L738 698" fill="none" stroke="url(#agent)" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- AI Agent：紫色 <，由三个相连的节点构成（网络 / 推理节点） -->
+  <path d="M738 326 L596 512 L738 698" fill="none" stroke="url(#agent)" stroke-width="84" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="url(#agent)">
+    <circle cx="738" cy="326" r="50"/>
+    <circle cx="596" cy="512" r="54"/>
+    <circle cx="738" cy="698" r="50"/>
+  </g>
 
   <!-- 面板边缘 -->
   <rect x="34" y="34" width="956" height="956" rx="228" fill="none" stroke="url(#rim)" stroke-width="6"/>
