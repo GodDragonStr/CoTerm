@@ -7,11 +7,11 @@ The CoTerm mark is intentionally minimal. Every shape carries meaning, and there
 - **Rounded square plate**: the application window / terminal panel.
 - **Left chevron `>` (cyan → blue)**: the human, drawn as one continuous rounded stroke.
 - **Center cursor `|` (ice white)**: the shared terminal cursor where both operators work.
-- **Right chevron `<` (violet → indigo)**: the AI agent, drawn as three connected circular nodes (two endpoints + apex) instead of a continuous stroke.
+- **Right chevron `<` (violet → indigo)**: the AI agent, drawn as three equal circular nodes (two endpoints + apex) joined by a slightly thinner connector. Its outer silhouette is an exact mirror of the human chevron.
 
 Read together the mark forms `>|<`: human and agent pointing at the same session, on the same terminal.
 
-The roles are distinguished by **shape first, color second**: continuous stroke = human, connected nodes = agent. The mark remains readable in grayscale or at small sizes; cyan and violet only reinforce the distinction.
+The roles are distinguished by **shape first, color second**: continuous stroke = human, connected nodes = agent. Both chevrons occupy the same bounding box — the right side mirrors the left exactly — so the mark stays balanced and readable in grayscale or at small sizes; cyan and violet only reinforce the distinction.
 
 ## Files
 
