@@ -71,6 +71,7 @@ async function createWindow(): Promise<BrowserWindow> {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
+    icon: join(__dirname, 'icon.png'),
     backgroundColor: '#101418',
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),

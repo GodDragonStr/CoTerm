@@ -1,3 +1,5 @@
+![CoTerm — Super AI Terminal](assets/branding/banner.png)
+
 # CoTerm · Super AI Terminal
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -13,11 +15,14 @@
 
 CoTerm은 AI 네이티브 데스크톱 터미널입니다. SSH / Telnet / 시리얼 콘솔 / 로컬 셸 / FTP / SFTP를 지원하며 **MCP(Model Context Protocol) 서버**를 내장해 사람과 AI 에이전트가 같은 터미널 세션에서 협업할 수 있습니다. 세션 기록 및 재생, 보고서 내보내기, 구문 강조 플러그인, 엔지니어링 활동 그래프도 제공합니다.
 
-![CoTerm terminal](docs/img/v3-terminal.png)
-
-![CoTerm sessions](docs/img/v3-list.png)
+<p align="center">
+  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
+  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+</p>
 
 ## 기능
+
+![CoTerm features](assets/branding/features.png)
 
 - **다중 프로토콜 연결**: SSH(구형 알고리즘, 개인 키 로그인, 호스트 지문 확인), Telnet, 시리얼 콘솔, 로컬 셸, FTP/SFTP 파일 전송.
 - **장비 인식**: ZTE ZXR10 / Huawei VRP / 범용 장비 프롬프트를 자동으로 인식하고 페이징을 끄며, 장비 에코와 문자셋(UTF-8 / GBK / Big5)을 처리합니다.
@@ -98,6 +103,10 @@ COTERM_HOST=… COTERM_PORT=… COTERM_USER=… COTERM_PASS=… npx vitest run s
 ## 기여
 
 이슈와 Pull Request를 환영합니다. 먼저 [CONTRIBUTING.md](CONTRIBUTING.md)를 읽어 주세요.
+
+## 브랜드 에셋
+
+앱 아이콘은 [`assets/icons`](assets/icons)에, 로고·배너·소셜 프리뷰 이미지는 [`assets/branding`](assets/branding)에 있습니다. 자세한 내용은 [브랜드 가이드](assets/branding/README.md)를 참고하세요.
 
 ## 라이선스
 

@@ -1,3 +1,5 @@
+![CoTerm — Super AI Terminal](assets/branding/banner.png)
+
 # CoTerm · Super AI Terminal
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -13,11 +15,14 @@
 
 CoTerm is an AI-native desktop terminal. It supports SSH / Telnet / serial console / local shell / FTP / SFTP and ships with a built-in **MCP (Model Context Protocol) server**, so humans and AI agents can work in the same terminal session. It also provides session recording and replay, report export, syntax-highlighting plugins and an engineering activity graph.
 
-![CoTerm terminal](docs/img/v3-terminal.png)
-
-![CoTerm sessions](docs/img/v3-list.png)
+<p align="center">
+  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
+  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+</p>
 
 ## Features
+
+![CoTerm features](assets/branding/features.png)
 
 - **Multi-protocol connectivity**: SSH (legacy algorithms, private-key login, host fingerprint verification), Telnet, serial console, local shell; FTP/SFTP file transfer.
 - **Device awareness**: automatically detects ZTE ZXR10 / Huawei VRP / generic device prompts, disables paging, and handles device echo and character sets (UTF-8 / GBK / Big5).
@@ -98,6 +103,10 @@ COTERM_HOST=… COTERM_PORT=… COTERM_USER=… COTERM_PASS=… npx vitest run s
 ## Contributing
 
 Issues and pull requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## Brand assets
+
+App icons live in [`assets/icons`](assets/icons). Logo lockups, banners and social preview images live in [`assets/branding`](assets/branding) — see the [brand guide](assets/branding/README.md).
 
 ## License
 

@@ -1,3 +1,5 @@
+![CoTerm — Super AI Terminal](assets/branding/banner.png)
+
 # CoTerm · Super AI Terminal
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -13,11 +15,14 @@
 
 CoTerm は AI ネイティブなデスクトップ端末です。SSH / Telnet / シリアルコンソール / ローカルシェル / FTP / SFTP に対応し、**MCP（Model Context Protocol）サーバー**を内蔵しているため、人と AI エージェントが同じ端末セッションで協働できます。セッションの記録・再生、レポート出力、構文ハイライトプラグイン、エンジニアリング活動グラフも備えています。
 
-![CoTerm terminal](docs/img/v3-terminal.png)
-
-![CoTerm sessions](docs/img/v3-list.png)
+<p align="center">
+  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
+  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+</p>
 
 ## 機能
+
+![CoTerm features](assets/branding/features.png)
 
 - **マルチプロトコル接続**：SSH（旧式アルゴリズム、秘密鍵ログイン、ホスト鍵フィンガープリント確認）、Telnet、シリアルコンソール、ローカルシェル。FTP/SFTP ファイル転送。
 - **デバイス認識**：ZTE ZXR10 / Huawei VRP / 汎用デバイスのプロンプトを自動判別し、ページングを自動停止。デバイスのエコーと文字コード（UTF-8 / GBK / Big5）にも対応します。
@@ -98,6 +103,10 @@ COTERM_HOST=… COTERM_PORT=… COTERM_USER=… COTERM_PASS=… npx vitest run s
 ## コントリビューション
 
 Issue と Pull Request を歓迎します。まず [CONTRIBUTING.md](CONTRIBUTING.md) をお読みください。
+
+## ブランド素材
+
+アプリアイコンは [`assets/icons`](assets/icons)、ロゴ・バナー・ソーシャルプレビュー画像は [`assets/branding`](assets/branding) にあります。詳細は[ブランドガイド](assets/branding/README.md)をご覧ください。
 
 ## ライセンス
 

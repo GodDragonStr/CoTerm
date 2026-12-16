@@ -49,6 +49,7 @@ async function main() {
 
   await cp(join(ROOT, 'packages/app-renderer/src/index.html'), join(OUT, 'renderer', 'index.html'))
   await cp(join(ROOT, 'plugins'), join(OUT, 'plugins'), { recursive: true })
+  await cp(join(ROOT, 'assets/icons/coterm-512.png'), join(OUT, 'icon.png'))
 
   // @electron/packager 需要 app 目录自带 manifest（缺了会直接拒绝打包）
   const root = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'))

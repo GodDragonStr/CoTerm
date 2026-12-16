@@ -1,3 +1,5 @@
+![CoTerm — Super AI Terminal](assets/branding/banner.png)
+
 # CoTerm · Super AI Terminal
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -15,11 +17,14 @@ CoTerm 是一个 AI 原生桌面终端：支持 SSH / Telnet / 串口 / 本地 S
 
 > **English:** CoTerm is an AI-native desktop terminal built on Electron and xterm.js. It supports SSH, Telnet, serial consoles, local shells and FTP/SFTP, records and replays sessions, and ships with a local MCP server so AI agents can drive the same terminal a human is watching — with dangerous-command approval and full audit trails.
 
-![CoTerm terminal](docs/img/v3-terminal.png)
-
-![CoTerm sessions](docs/img/v3-list.png)
+<p align="center">
+  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
+  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+</p>
 
 ## 特性
+
+![CoTerm features](assets/branding/features.png)
 
 - **多协议连接**：SSH（含老算法、私钥登录、主机指纹确认）、Telnet、串口 Console、本地 Shell；FTP/SFTP 文件传输。
 - **设备感知**：自动识别 ZTE ZXR10 / Huawei VRP / 通用设备提示符，自动关闭分页，处理设备回显与字符集（UTF-8 / GBK / Big5）。
@@ -100,6 +105,10 @@ COTERM_HOST=… COTERM_PORT=… COTERM_USER=… COTERM_PASS=… npx vitest run s
 ## 参与贡献
 
 欢迎提交 Issue 与 Pull Request，请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 品牌素材
+
+应用图标位于 [`assets/icons`](assets/icons)，Logo、横幅与社交预览图位于 [`assets/branding`](assets/branding)；详见[品牌指南](assets/branding/README.md)。
 
 ## 许可证
 
