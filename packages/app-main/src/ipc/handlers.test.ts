@@ -358,4 +358,41 @@ describe('会话落盘（M3）', () => {
     expect(sessionId).toMatch(/[0-9a-f-]{36}/)
     expect(await api.listSessions('d')).toEqual([])
   })
+
+  it('Agent 写操作上报带精简意图的 AI 操作活动', async () => {
+    const activities: Array<{ kind?: string; op?: string; intent?: string; name?: string; status?: string }> = []
+    const api = createHandlers(
+      deps({
+        sink: {
+          lines: () => {},
+          data: () => {},
+          state: () => {},
+          aiActivity: (activity: (typeof activities)[number]) => activities.push(activity),
+        },
+      }),
+    )
+    const actor = { kind: 'ai' as const, name: 'opencode', intent: '接入实验设备' }
+    const { sessionId } = await api.agent.connect(
+      { deviceId: 'd', protocol: 'telnet', host: 'h', port: 1, user: 'u', password: 'p' },
+      actor,
+    )
+    expect(activities.find((a) => a.op === '连接终端')).toMatchObject({
+      kind: 'operation',
+      intent: '接入实验设备',
+      name: 'opencode',
+      status: 'ok',
+    })
+    await api.agent.resize(sessionId, 80, 24, { kind: 'ai', name: 'opencode', intent: '展开窗口\n查看日志' })
+    expect(activities.find((a) => a.op === '调整窗口 80×24')).toMatchObject({
+      kind: 'operation',
+      intent: '展开窗口查看日志',
+      status: 'ok',
+    })
+    await api.agent.disconnect(sessionId, { kind: 'ai', name: 'opencode', intent: '巡检结束' })
+    expect(activities.find((a) => a.op === '断开终端')).toMatchObject({
+      kind: 'operation',
+      intent: '巡检结束',
+      sessionId,
+    })
+  })
 })

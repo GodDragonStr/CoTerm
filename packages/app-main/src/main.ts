@@ -11,13 +11,16 @@ import { PluginManager } from './plugins.js'
 import { genericTelnet } from '@coterm/core/device/profiles/generic-telnet'
 import type { HighlightSpan } from '@coterm/core/transcript/types'
 import { createHandlers } from './ipc/handlers.js'
-import { IPC, type ConnectRequest } from './ipc/contract.js'
+import { IPC, windowIdOf, type ConnectRequest } from './ipc/contract.js'
 import { EventLog } from './mcp/events.js'
 import { startMcpServer } from './mcp/server.js'
 import { TrajectoryService, type TrajectoryQuery } from './trajectory.js'
 import { ActivitySourcesService } from './activity-sources.js'
 import type { ActivityOptions } from './activity.js'
 import { FrameBatcher } from './net/frame-batcher.js'
+
+app.setName('CoTerm')
+if (process.platform === 'linux') app.commandLine.appendSwitch('class', 'CoTerm')
 
 // 主进程兜底：任何"漏网"的 socket/EventEmitter 'error' 或未处理的 Promise 拒绝，
 // 都不允许让终端应用崩溃（否则 Electron 会弹 "Uncaught Exception: read ECONNRESET" 错误框）。
@@ -47,7 +50,11 @@ const bus = new EventBus()
 const metrics = new Metrics()
 const dataDir = process.env['COTERM_DATA_DIR'] ?? join(homedir(), '.coterm')
 /** 轨迹捕捉（AI 感知器）：订阅事件总线并落盘 trajectory.jsonl。 */
-const trajectory = new TrajectoryService({ bus, filePath: join(dataDir, 'trajectory.jsonl') })
+const trajectory = new TrajectoryService({
+  bus,
+  filePath: join(dataDir, 'trajectory.jsonl'),
+  enabled: process.env['COTERM_TRAJECTORY'] !== '0',
+})
 const activitySources = new ActivitySourcesService({ dataDir })
 try {
   const restored = trajectory.loadFromDiskSync()
@@ -232,6 +239,9 @@ app.whenReady().then(async () => {
       externalSession: (info) => {
         if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.externalSession, info)
       },
+      aiActivity: (activity) => {
+        if (mainWindow !== null && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.aiActivity, activity)
+      },
     },
   })
 
@@ -301,7 +311,7 @@ app.whenReady().then(async () => {
   ipcMain.handle(IPC.fileConnRename, (_e, p: { connId: string; from: string; to: string }) => api.fileConnRename(p.connId, p.from, p.to))
   ipcMain.handle(IPC.fileConnClose, (_e, connId: string) => api.fileConnClose(connId))
   ipcMain.handle(IPC.queryTrajectory, (_e, q: TrajectoryQuery) => trajectory.query(q))
-  ipcMain.handle(IPC.summaryTrajectory, (_e, q: { deviceId?: string }) => trajectory.summary(q))
+  ipcMain.handle(IPC.summaryTrajectory, (_e, q: TrajectoryQuery) => trajectory.summary(q))
   const deviceNameMap = async (): Promise<Record<string, string>> => {
     try {
       const list = await api.listDevices()
@@ -336,6 +346,7 @@ app.whenReady().then(async () => {
       return { builtAt: '', version: app.getVersion() }
     }
   })
+  ipcMain.handle(IPC.secureStorage, () => secretCodec.secure)
   ipcMain.handle(IPC.diagnoseRaw, (_e, sessionId: string) => {
     const tail = rawTail.get(sessionId) ?? []
     const total = tail.reduce((n, c) => n + c.length, 0)
@@ -368,8 +379,19 @@ app.whenReady().then(async () => {
   ipcMain.handle(IPC.resolveApproval, (_e, p: { approvalId: string; decision: 'approve' | 'reject' }) =>
     api.agent.resolveApproval(p.approvalId, p.decision),
   )
+  ipcMain.handle(IPC.cancelCommand, (_e, p: { sessionId: string; cmdId: string }) =>
+    api.agent.cancelCommand(p.sessionId, p.cmdId),
+  )
 
-  // 把 AI 操作与审批事件转发给渲染层（人机共视：人类能看到 AI 的每一步）
+  // 把 AI 操作与审批事件转发给渲染层（人机共视：人类能看到 AI 的每一步，并知道落在哪个窗口）
+  const actorFieldsOf = (actor: { name?: string; intent?: string } | undefined): { name?: string; intent?: string } => ({
+    ...(actor?.name === undefined ? {} : { name: actor.name }),
+    ...(actor?.intent === undefined ? {} : { intent: actor.intent }),
+  })
+  const windowFieldsOf = (sessionId: string): { windowId: string; windowTitle?: string } => {
+    const info = api.windowInfo(sessionId)
+    return { windowId: windowIdOf(sessionId), ...(info === undefined ? {} : { windowTitle: info.title }) }
+  }
   bus.subscribe((event) => {
     // 会话关闭：清理该会话的所有缓冲与定时器（否则长跑应用内存只增不减）
     if (event.type === 'session.closed') {
@@ -393,6 +415,7 @@ app.whenReady().then(async () => {
       win.webContents.send(IPC.approval, {
         approvalId: event.approvalId,
         sessionId: event.sessionId,
+        ...windowFieldsOf(event.sessionId),
         command: event.command,
         actor: event.actor,
         reason: event.reason,
@@ -403,9 +426,40 @@ app.whenReady().then(async () => {
     } else if (event.type === 'command.sent' && event.actor?.kind === 'ai') {
       win.webContents.send(IPC.aiActivity, {
         sessionId: event.sessionId,
+        ...windowFieldsOf(event.sessionId),
+        cmdId: event.cmdId,
         command: event.command,
-        ...(event.actor.name === undefined ? {} : { name: event.actor.name }),
+        ...actorFieldsOf(event.actor),
+        status: 'running',
+        elapsedMs: 0,
+        lineCount: 0,
         t: event.t,
+      })
+    } else if (event.type === 'command.progress' && event.actor?.kind === 'ai') {
+      win.webContents.send(IPC.aiActivity, {
+        sessionId: event.sessionId,
+        ...windowFieldsOf(event.sessionId),
+        cmdId: event.cmdId,
+        command: event.command,
+        ...actorFieldsOf(event.actor),
+        status: 'running',
+        elapsedMs: event.elapsedMs,
+        lineCount: event.lineCount,
+        ...(event.lastLine === undefined ? {} : { lastLine: event.lastLine }),
+        t: event.t,
+      })
+    } else if (event.type === 'command.done' && event.actor?.kind === 'ai' && event.sessionId !== undefined && event.command !== undefined) {
+      win.webContents.send(IPC.aiActivity, {
+        sessionId: event.sessionId,
+        ...windowFieldsOf(event.sessionId),
+        cmdId: event.cmdId,
+        command: event.command,
+        ...actorFieldsOf(event.actor),
+        status: event.cancelled === true ? 'cancelled' : event.timedOut ? 'timeout' : 'ok',
+        elapsedMs: event.ms,
+        ...(event.lineCount === undefined ? {} : { lineCount: event.lineCount }),
+        ...(event.lastLine === undefined ? {} : { lastLine: event.lastLine }),
+        t: Date.now(),
       })
     }
   })

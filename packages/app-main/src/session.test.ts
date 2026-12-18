@@ -331,6 +331,52 @@ describe('Agent 下发命令（MCP 接入）', () => {
     await expect(session.sendCommand('reload', { actor: { kind: 'ai' } })).rejects.toThrow()
     expect(transport.written.join('')).not.toContain('reload')
   })
+
+  it('startCommand 异步下发并可通过 waitCommand 跟踪进度，cancelCommand 可中断', async () => {
+    const { session, transport } = makeSession()
+    await session.start({ host: 'h', port: 1, user: 'u', password: 'p' })
+    const started = await session.startCommand('ping -c 100', { actor: { kind: 'ai', name: 'opencode' }, timeoutMs: 0 })
+    expect(started.status).toBe('running')
+    if (started.status !== 'running') throw new Error('unreachable')
+    expect(transport.written.join('')).toContain('ping -c 100\r')
+
+    transport.push('ping -c 100\r\nreply from 1.1.1.1\r\n')
+    const mid = await session.waitCommand(started.cmdId, 20)
+    expect(mid?.status).toBe('running')
+    expect(mid?.lastLine).toBe('reply from 1.1.1.1')
+    expect(mid?.lineCount).toBeGreaterThanOrEqual(2)
+
+    expect(session.cancelCommand(started.cmdId)).toBe(true)
+    const cancelled = await session.waitCommand(started.cmdId, 100)
+    expect(cancelled?.status).toBe('cancelled')
+    expect(transport.written.join('')).toContain('\x03')
+    expect(session.getCommand(started.cmdId)?.status).toBe('cancelled')
+    transport.push('rp2#\r\n')
+  })
+
+  it('startCommand 完成并返回 ok 快照', async () => {
+    const { session, transport } = makeSession()
+    await session.start({ host: 'h', port: 1, user: 'u', password: 'p' })
+    const started = await session.startCommand('show clock', { actor: { kind: 'ai' } })
+    if (started.status !== 'running') throw new Error('unreachable')
+    const waiting = session.waitCommand(started.cmdId, 200)
+    transport.push('rp2#\r\n')
+    const snap = await waiting
+    expect(snap?.status).toBe('ok')
+  })
+
+  it('startCommand 同样遵守危险命令审批', async () => {
+    const { session, transport } = makeSession()
+    await session.start({ host: 'h', port: 1, user: 'u', password: 'p' })
+    const r = await session.startCommand('reload', { actor: { kind: 'ai' } })
+    expect(r.status).toBe('pending_approval')
+    if (r.status !== 'pending_approval') throw new Error('unreachable')
+    expect(transport.written.join('')).not.toContain('reload')
+    session.resolveApproval(r.approvalId, 'approve')
+    await tick()
+    expect(transport.written.join('')).toContain('reload\r')
+    transport.push('rp2#\r\n')
+  })
 })
 
 describe('字符集转码（GBK，M-BASE-1）', () => {

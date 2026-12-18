@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | **English** | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm is an AI-native desktop terminal. It supports SSH / Telnet / serial console / local shell / FTP / SFTP and ships with a built-in **MCP (Model Context Protocol) server**, so humans and AI agents can work in the same terminal session. It also provides session recording and replay, report export, syntax-highlighting plugins and an engineering activity graph.
+CoTerm is an AI-native desktop terminal. It supports SSH / Telnet / serial console / local shell / FTP / SFTP and ships with a built-in **MCP (Model Context Protocol) server**, so humans and AI agents can work in the same terminal session. It also provides session recording and replay, report export, syntax-highlighting plugins, operation intents and a trajectory / activity graph.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="CoTerm terminal with AI activity panel" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="CoTerm terminal" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="CoTerm trajectory timeline" width="49%">
 </p>
 
 ## Features
@@ -28,8 +31,8 @@ CoTerm is an AI-native desktop terminal. It supports SSH / Telnet / serial conso
 - **Device awareness**: automatically detects ZTE ZXR10 / Huawei VRP / generic device prompts, disables paging, and handles device echo and character sets (UTF-8 / GBK / Big5).
 - **Terminal experience**: tabs and split panes, xterm.js rendering, line numbers and timestamps, search, alternate screen, reconnection, CJK support and missing-glyph fallback.
 - **Session recording & replay**: raw byte stream + structured transcript persisted to disk, read-only replay of past sessions, export to PNG / PDF / HTML reports.
-- **AI-native (MCP)**: embedded local MCP server (only `127.0.0.1`, Bearer token) exposing 18 `coterm_*` tools; sessions opened by an AI appear in the CoTerm window, and dangerous commands require human approval.
-- **Engineering activity graph**: aggregates terminal sessions / commands / files / approvals / intents with Git, Dagu and PostgreSQL sources into swimlanes and graph views.
+- **AI-native (MCP)**: embedded local MCP server (only `127.0.0.1`, Bearer token) exposing 22 `coterm_*` tools — parallel session opening, batched commands across up to 200 windows, async long-running commands, operation-intent and agent labels, human approval and full audit trails; sessions opened by an AI appear live in the CoTerm window.
+- **Trajectory & activity graph**: timeline, graph and summary views over sessions, commands, files, approvals and intents, unified with Git, Dagu and PostgreSQL sources.
 - **Plugins & highlighting**: native highlighting plugin with Tabby rule import; plugins run isolated in a separate host process.
 
 ## Repository structure

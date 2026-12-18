@@ -6,6 +6,8 @@ export interface ActivityViewProps {
   sessions: Array<{ id: string; name: string }>
   /** 打开某会话的只读回放。 */
   onOpenReplay: (sessionId: string) => void
+  /** 嵌入轨迹面板时使用紧凑布局（隐藏重复标题，详情改为底部抽屉）。 */
+  embedded?: boolean
 }
 
 type View = 'swimlanes' | 'graph'
@@ -69,7 +71,7 @@ function intentOf(graph: ActivityGraph | undefined, id: string | undefined): Act
   return graph?.intents.find((i) => i.id === id)
 }
 
-export function ActivityView({ sessions, onOpenReplay }: ActivityViewProps): JSX.Element {
+export function ActivityView({ sessions, onOpenReplay, embedded = false }: ActivityViewProps): JSX.Element {
   const [view, setView] = useState<View>('swimlanes')
   const [deviceId, setDeviceId] = useState('')
   const [range, setRange] = useState<Range>('all')
@@ -151,12 +153,18 @@ export function ActivityView({ sessions, onOpenReplay }: ActivityViewProps): JSX
   const fileCount = useMemo(() => lanes.reduce((n, l) => n + l.items.filter((it) => it.kind === 'file').length, 0), [lanes])
 
   return (
-    <div data-testid="activity-view" style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: T.color.bg }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: T.space.md, padding: '10px 16px', borderBottom: `1px solid ${T.color.border}`, background: T.color.panel, flexWrap: 'wrap' }}>
+    <div
+      data-testid="activity-view"
+      data-embedded={embedded ? '1' : ''}
+      style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', background: embedded ? T.color.panel : T.color.bg }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: embedded ? 6 : T.space.md, padding: embedded ? '6px 8px' : '10px 16px', borderBottom: `1px solid ${T.color.border}`, background: embedded ? T.color.bg : T.color.panel, flexWrap: 'wrap' }}>
+        {!embedded && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           <strong style={{ fontSize: 14, letterSpacing: 0.2 }}>工程活动图谱</strong>
           <span style={{ fontSize: 11, color: T.color.textFaint }}>多源时间线（终端 / Git / Dagu / PostgreSQL）· 命令与文件关系 · 意图聚类</span>
         </div>
+        )}
         <div data-testid="activity-view-switch" style={{ display: 'inline-flex', padding: 2, background: T.color.bg, border: `1px solid ${T.color.border}`, borderRadius: 8 }}>
           <button type="button" data-testid="activity-view-swimlanes" style={segBtn(view === 'swimlanes')} onClick={() => setView('swimlanes')}>
             泳道
@@ -165,7 +173,7 @@ export function ActivityView({ sessions, onOpenReplay }: ActivityViewProps): JSX
             图谱
           </button>
         </div>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ marginLeft: embedded ? 0 : 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <select data-testid="activity-device" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} style={controlStyle}>
             <option value="">全部设备</option>
             {sessions.map((s) => (
@@ -237,10 +245,10 @@ export function ActivityView({ sessions, onOpenReplay }: ActivityViewProps): JSX
         </span>
       </div>
       {error !== undefined && <div style={{ color: T.color.danger, padding: `4px ${T.space.md}px`, fontSize: T.font.size.sm }}>{error}</div>}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        <div style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: T.space.sm }}>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: embedded ? 'column' : 'row' }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: embedded ? T.space.xs : T.space.sm }}>
           {filteredLanes.length === 0 ? (
-            <div data-testid="activity-empty" style={{ padding: T.space.xl, color: T.color.textFaint, fontSize: T.font.size.sm }}>
+            <div data-testid="activity-empty" style={{ padding: embedded ? T.space.lg : T.space.xl, color: T.color.textFaint, fontSize: T.font.size.sm }}>
               暂无活动数据。连接设备执行命令/传文件，或配置 Git / Dagu / PostgreSQL 数据源后，这里会出现多源泳道与活动图谱。
             </div>
           ) : view === 'swimlanes' ? (
@@ -249,7 +257,14 @@ export function ActivityView({ sessions, onOpenReplay }: ActivityViewProps): JSX
             <GraphView graph={filteredGraph} start={nowRange.start} end={nowRange.end} selectedId={selectedId} onPick={onPick} />
           )}
         </div>
-        <aside data-testid="activity-detail" style={{ width: 300, flex: '0 0 300px', borderLeft: `1px solid ${T.color.border}`, background: T.color.panel, overflow: 'auto', padding: T.space.md, fontSize: T.font.size.sm }}>
+        <aside
+          data-testid="activity-detail"
+          style={
+            embedded
+              ? { flex: '0 0 auto', maxHeight: 170, borderTop: `1px solid ${T.color.border}`, background: T.color.panel, overflow: 'auto', padding: T.space.sm, fontSize: T.font.size.xs }
+              : { width: 300, flex: '0 0 300px', borderLeft: `1px solid ${T.color.border}`, background: T.color.panel, overflow: 'auto', padding: T.space.md, fontSize: T.font.size.sm }
+          }
+        >
           {selected !== undefined ? (
             <NodeDetail node={selected} graph={graph} onOpenReplay={onOpenReplay} />
           ) : (

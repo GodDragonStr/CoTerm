@@ -21,13 +21,84 @@ import { AiPanel } from './ai/AiPanel.js'
 import { FilePanel } from './files/FilePanel.js'
 import { FileBrowser, connFileApi, friendlyFileError } from './files/FileBrowser.js'
 import { TrajectoryPanel } from './trajectory/TrajectoryPanel.js'
-import { ActivityView } from './activity/ActivityView.js'
-import type { AiActivity, ExternalSessionInfo, PendingApproval } from '../../app-main/src/ipc/contract.js'
+import { windowIdOf, type AiActivity, type ExternalSessionInfo, type PendingApproval } from '../../app-main/src/ipc/contract.js'
 import { T, buttonBase, iconButton, primaryButton } from './ui/theme.js'
+
+type DropZone = 'left' | 'right' | 'top' | 'bottom'
+type PaneDropTarget = { paneId: string; zone: DropZone; left: number; top: number; width: number; height: number }
+
+const ZONE_LABEL: Record<DropZone, string> = { left: '左侧', right: '右侧', top: '上方', bottom: '下方' }
+
+/** 用坐标命中当前可见窗格并选最近边缘：不依赖 drag 事件的 target，跨过分隔条/子元素也不丢落点。 */
+function resolvePaneDrop(container: HTMLElement, clientX: number, clientY: number): PaneDropTarget | undefined {
+  const cr = container.getBoundingClientRect()
+  const panes = Array.from(container.querySelectorAll<HTMLElement>('[data-pane-id]')).filter((el) => {
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  })
+  let best: { paneId: string; rect: DOMRect; dist: number } | undefined
+  for (const el of panes) {
+    const paneId = el.dataset['paneId']
+    if (paneId === undefined) continue
+    const r = el.getBoundingClientRect()
+    const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0
+    const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0
+    const dist = dx * dx + dy * dy
+    if (best === undefined || dist < best.dist) best = { paneId, rect: r, dist }
+  }
+  if (best === undefined) return undefined
+  const pr = best.rect
+  const x = Math.min(pr.right, Math.max(pr.left, clientX))
+  const y = Math.min(pr.bottom, Math.max(pr.top, clientY))
+  const edges: Array<[DropZone, number]> = [
+    ['left', x - pr.left],
+    ['right', pr.right - x],
+    ['top', y - pr.top],
+    ['bottom', pr.bottom - y],
+  ]
+  edges.sort((a, b) => a[1] - b[1])
+  const zone = edges[0]![0]
+  const rect =
+    zone === 'left'
+      ? { left: pr.left - cr.left, top: pr.top - cr.top, width: pr.width / 2, height: pr.height }
+      : zone === 'right'
+        ? { left: pr.left - cr.left + pr.width / 2, top: pr.top - cr.top, width: pr.width / 2, height: pr.height }
+        : zone === 'top'
+          ? { left: pr.left - cr.left, top: pr.top - cr.top, width: pr.width, height: pr.height / 2 }
+          : { left: pr.left - cr.left, top: pr.top - cr.top + pr.height / 2, width: pr.width, height: pr.height / 2 }
+  return { paneId: best.paneId, zone, ...rect }
+}
+
+function resolveTabInsertIndex(bar: HTMLElement, clientX: number, fromTabId?: string | null): { slot: number; left: number } {
+  const barRect = bar.getBoundingClientRect()
+  const tabs = Array.from(bar.querySelectorAll<HTMLElement>('[data-testid="tab"]')).filter((el) => {
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && r.height > 0
+  })
+  const fromIdx = fromTabId === undefined || fromTabId === null ? -1 : tabs.findIndex((el) => el.dataset['tabId'] === fromTabId)
+  let slot = tabs.length
+  for (let i = 0; i < tabs.length; i++) {
+    const r = tabs[i]!.getBoundingClientRect()
+    // 放宽判定：顺着拖动方向越过 35% 即可交换，逆方向越过 65% 即视为插在其后，避免必须精准对齐边界。
+    const threshold = fromIdx < 0 ? 0.5 : i >= fromIdx ? 0.35 : 0.65
+    if (clientX < r.left + r.width * threshold) {
+      slot = i
+      break
+    }
+  }
+  const boundary =
+    tabs.length === 0
+      ? 0
+      : slot < tabs.length
+        ? tabs[slot]!.getBoundingClientRect().left
+        : tabs[tabs.length - 1]!.getBoundingClientRect().right
+  const left = Math.max(0, boundary - barRect.left + bar.scrollLeft)
+  return { slot, left }
+}
 
 export function App(): JSX.Element {
   // 标签页模型：每个标签一份分屏树（通常单叶=单会话；标签内可分屏）
-  const [tabs, setTabs] = useState<Array<{ id: string; title: string; replay?: SessionContent; files?: { connId: string; protocol: 'ftp'; label: string }; activity?: { view?: 'swimlanes' | 'graph' }; plugins?: Record<string, never>; settings?: Record<string, never> }>>([{ id: 't1', title: '会话 1' }])
+  const [tabs, setTabs] = useState<Array<{ id: string; title: string; replay?: SessionContent; files?: { connId: string; protocol: 'ftp'; label: string }; plugins?: Record<string, never>; settings?: Record<string, never> }>>([{ id: 't1', title: '会话 1' }])
   const [activeTab, setActiveTab] = useState('t1')
   const [trees, setTrees] = useState<Record<string, PaneNode>>({ t1: { type: 'leaf', id: 'p1' } })
   const [focused, setFocused] = useState('p1')
@@ -47,7 +118,7 @@ export function App(): JSX.Element {
   /** 每个 pane 的进行中连接令牌：终端区「取消」置位后，连接返回即断开。 */
   const connectTokensRef = useRef<Record<string, { cancel: boolean }>>({})
   const closeEditor = useCallback(() => setEditing(undefined), [])
-  const [secureStorage] = useState(true)
+  const [secureStorage, setSecureStorage] = useState(true)
   const [build, setBuild] = useState<{ builtAt: string; version: string } | undefined>()
   const [deviceHint, setDeviceHint] = useState<string | undefined>()
   const [sessionsDir, setSessionsDir] = useState<string>('')
@@ -88,6 +159,12 @@ export function App(): JSX.Element {
   const tabSeqRef = useRef(1)
   /** 正在拖拽的标签 id（用于标签拖拽排序）。 */
   const tabDragRef = useRef<string | null>(null)
+  /** 正在拖拽的窗格（用于把分屏窗格拖出成独立标签页）。 */
+  const paneDragRef = useRef<{ paneId: string; fromTabId: string } | null>(null)
+  /** 标签拖拽排序的插入指示线（slot 为插入间隙索引）。 */
+  const [tabDropIndicator, setTabDropIndicator] = useState<{ slot: number; left: number } | null>(null)
+  /** 拖窗格悬停在标签栏上时的落点提示。 */
+  const [paneDropOnTabBar, setPaneDropOnTabBar] = useState(false)
   /** 拖标签到终端区时的分屏落点提示（每标签最多 4 窗格）。 */
   const MAX_PANES = 4
   const [dropTarget, setDropTarget] = useState<
@@ -212,6 +289,8 @@ export function App(): JSX.Element {
   sessionOfRef.current = sessionOf
 
   const activateTab = (tabId: string): void => {
+    setDropTarget(undefined)
+    setPaneDropOnTabBar(false)
     const prevTabId = activeTabRef.current
     const prevTree = treesRef.current[prevTabId]
     if (prevTree !== undefined) {
@@ -359,18 +438,6 @@ export function App(): JSX.Element {
     activeTabRef.current = id
   }
 
-  const openActivityTab = (): void => {
-    const existing = tabsRef.current.find((t) => t.activity !== undefined)
-    if (existing !== undefined) {
-      activateTab(existing.id)
-      return
-    }
-    const id = newTabId()
-    setTabs((ts) => [...ts, { id, title: '活动图谱', activity: {} }])
-    setActiveTab(id)
-    activeTabRef.current = id
-  }
-
   const openPluginsTab = (): void => {
     const existing = tabsRef.current.find((t) => t.plugins !== undefined)
     if (existing !== undefined) {
@@ -423,7 +490,12 @@ export function App(): JSX.Element {
       connectTokensRef.current[paneId] = token
       setConnecting((m) => ({ ...m, [paneId]: true }))
       try {
-        const { sessionId, sessionDir } = await api.connect({ ...draft, cols: 80, ...(oldSid === undefined ? {} : { continuedFrom: oldSid }) })
+        const { sessionId, sessionDir } = await api.connect({
+          ...draft,
+          ...(draft.title === undefined || draft.title === '' ? {} : { title: draft.title }),
+          cols: 80,
+          ...(oldSid === undefined ? {} : { continuedFrom: oldSid }),
+        })
         // 用户已在连接过程中点「取消」：放弃该会话，不挂到界面上
         if (token.cancel) {
           await api.disconnect(sessionId)
@@ -461,7 +533,10 @@ export function App(): JSX.Element {
         // 已取消：连接报错（如登录期间被中断）也不应再弹错误
         if (token.cancel) return false
         const raw = (err as Error).message.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '')
-        const explained = await api.explainConnect?.(raw, { host: draft.host, port: draft.port, protocol: draft.protocol })
+        const explained =
+          draft.protocol === 'local' || draft.host === ''
+            ? undefined
+            : await api.explainConnect?.(raw, { host: draft.host, port: draft.port, protocol: draft.protocol })
         setPaneError((m) => ({
           ...m,
           [paneId]:
@@ -668,17 +743,68 @@ export function App(): JSX.Element {
     }
   }, [])
 
+  const paneTitleOf = (paneId: string): string => {
+    const draft = lastDraftRef.current[paneId]
+    if (draft === undefined) return '会话'
+    if (draft.title !== undefined && draft.title !== '') return draft.title
+    const dev = sessionsRef.current.find((s) => s.id === draft.deviceId)
+    if (dev !== undefined && dev.name !== '') return dev.name
+    return draft.protocol === 'local' ? '本地终端' : `${draft.host}:${draft.port}`
+  }
+
+  /** 将分屏中的一个窗格拖出为独立标签页（保留其会话与终端状态）。 */
+  const detachPaneToTab = (paneId: string, fromTabId: string, insertAt?: number): void => {
+    const fromTree = treesRef.current[fromTabId]
+    if (fromTree === undefined || leaves(fromTree).length <= 1) return
+    const remaining = closeLeaf(fromTree, paneId)
+    if (remaining === null) return
+    const id = newTabId()
+    const title = paneTitleOf(paneId)
+    const tabs2 = [...tabsRef.current]
+    const idx = insertAt === undefined ? tabs2.length : Math.max(0, Math.min(tabs2.length, insertAt))
+    tabs2.splice(idx, 0, { id, title })
+    const trees2: Record<string, PaneNode> = { ...treesRef.current, [fromTabId]: remaining, [id]: { type: 'leaf', id: paneId } }
+    const remainingFirst = leaves(remaining)[0]
+    if (remainingFirst !== undefined) focusedByTabRef.current[fromTabId] = remainingFirst.id
+    focusedByTabRef.current[id] = paneId
+    setTabs(tabs2)
+    setTrees(trees2)
+    setActiveTab(id)
+    activeTabRef.current = id
+    focusedRef.current = paneId
+    setFocused(paneId)
+    setPaneDropOnTabBar(false)
+    setDropTarget(undefined)
+    setTimeout(() => terminalActions(paneId)?.focus(), 30)
+  }
+
   const moveTabIntoSplit = (fromTabId: string, targetPaneId: string, zone: 'left' | 'right' | 'top' | 'bottom'): void => {
     const targetTabId = activeTabRef.current
     if (fromTabId === targetTabId) return
     const fromTab = tabsRef.current.find((t) => t.id === fromTabId)
     const targetTab = tabsRef.current.find((t) => t.id === targetTabId)
     if (fromTab === undefined || targetTab === undefined) return
-    if (fromTab.replay !== undefined || fromTab.files !== undefined) return
-    if (targetTab.replay !== undefined || targetTab.files !== undefined) return
+    if (
+      fromTab.replay !== undefined ||
+      fromTab.files !== undefined ||
+      fromTab.plugins !== undefined ||
+      fromTab.settings !== undefined
+    )
+      return
+    if (
+      targetTab.replay !== undefined ||
+      targetTab.files !== undefined ||
+      targetTab.plugins !== undefined ||
+      targetTab.settings !== undefined
+    )
+      return
     const fromTree = treesRef.current[fromTabId]
     const targetTree = treesRef.current[targetTabId]
     if (fromTree === undefined || targetTree === undefined) return
+    if (leaves(fromTree).length > 1) {
+      setDeviceHint('该标签页包含多个窗格，请拖拽窗格标题将其分离为独立标签页')
+      return
+    }
     if (leaves(targetTree).length >= MAX_PANES) {
       setDeviceHint(`每个标签最多 ${MAX_PANES} 个窗格，已达上限`)
       return
@@ -715,6 +841,21 @@ export function App(): JSX.Element {
       arrowsRef.current[newId] = arrowsRef.current[srcLeaf.id]
       delete arrowsRef.current[srcLeaf.id]
     }
+    if (disconnectedRef.current[srcLeaf.id] === true) {
+      disconnectedRef.current[newId] = true
+      delete disconnectedRef.current[srcLeaf.id]
+    }
+    if (intentionalRef.current[srcLeaf.id] === true) {
+      intentionalRef.current[newId] = true
+      delete intentionalRef.current[srcLeaf.id]
+    }
+    setPaneError((m) => {
+      if (m[srcLeaf.id] === undefined) return m
+      const next = { ...m }
+      next[newId] = m[srcLeaf.id]
+      delete next[srcLeaf.id]
+      return next
+    })
     setReconnect((m) => {
       if (m[srcLeaf.id] === undefined) return m
       const next = { ...m }
@@ -726,12 +867,14 @@ export function App(): JSX.Element {
     setTrees(trees2)
     focusedRef.current = newId
     setFocused(newId)
+    setDropTarget(undefined)
   }
 
   useEffect(() => {
     void refreshDevices()
     void window.coterm?.sessionsDir().then((d) => setSessionsDir(d ?? ''))
     void window.coterm?.buildInfo?.().then((b) => setBuild(b))
+    void window.coterm?.secureStorage?.().then((v) => setSecureStorage(v)).catch(() => undefined)
   }, [refreshDevices])
 
   /** 订阅 AI 操作与审批事件（人机共视）。 */
@@ -748,7 +891,14 @@ export function App(): JSX.Element {
       })
     })
     const offActivity = window.coterm?.onAiActivity((a) => {
-      setAiFeed((f) => [a, ...f].slice(0, 50))
+      setAiFeed((f) => {
+        if (a.cmdId === undefined) return [a, ...f].slice(0, 50)
+        const idx = f.findIndex((item) => item.cmdId === a.cmdId)
+        if (idx < 0) return [a, ...f].slice(0, 50)
+        const next = f.slice()
+        next[idx] = { ...next[idx], ...a }
+        return next
+      })
     })
     void window.coterm?.listApprovals?.().then((list) => {
       if (list === undefined || list.length === 0) return
@@ -775,7 +925,6 @@ export function App(): JSX.Element {
         tabsRef.current.length === 1 &&
         activeInfo?.replay === undefined &&
         activeInfo?.files === undefined &&
-        activeInfo?.activity === undefined &&
         activeInfo?.plugins === undefined &&
         activeInfo?.settings === undefined &&
         activeTree?.type === 'leaf' &&
@@ -851,13 +1000,18 @@ export function App(): JSX.Element {
     })
   }, [])
 
-  function renderNode(node: PaneNode, path: number[]): JSX.Element {
+  const cancelAiCommand = useCallback((sessionId: string, cmdId: string): void => {
+    void window.coterm?.cancelCommand?.(sessionId, cmdId)
+  }, [])
+
+  function renderNode(node: PaneNode, path: number[], tabId: string): JSX.Element {
+    const tabActive = tabId === activeTab
     if (node.type === 'split') {
       const row = node.dir === 'row'
       const style = row ? { display: 'flex', flexDirection: 'row' as const } : { display: 'flex', flexDirection: 'column' as const }
       return (
         <div data-testid="pane-split" style={{ ...style, flex: 1, minWidth: 0, minHeight: 0 }}>
-          <div style={{ flex: node.ratio, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }}>{renderNode(node.a, [...path, 0])}</div>
+          <div style={{ flex: node.ratio, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }}>{renderNode(node.a, [...path, 0], tabId)}</div>
           <div
             data-testid="pane-splitter"
             role="separator"
@@ -895,12 +1049,13 @@ export function App(): JSX.Element {
               e.currentTarget.style.background = T.color.border
             }}
           />
-          <div style={{ flex: 1 - node.ratio, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }}>{renderNode(node.b, [...path, 1])}</div>
+          <div style={{ flex: 1 - node.ratio, minWidth: 0, minHeight: 0, display: 'flex', overflow: 'hidden' }}>{renderNode(node.b, [...path, 1], tabId)}</div>
         </div>
       )
     }
     const sessionId = sessionOf[node.id]
-    const isFocused = focused === node.id
+    const canDetachPane = leaves(trees[tabId] ?? { type: 'leaf', id: node.id }).length > 1
+    const isFocused = tabActive && focused === node.id
     const isConnecting = connecting[node.id] === true
     const paneErr = paneError[node.id]
     const draftInfo = lastDraftRef.current[node.id]
@@ -967,8 +1122,35 @@ export function App(): JSX.Element {
             >
               <span
                 data-testid="pane-title"
-                style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: T.space.xs, minWidth: 0 }}
+                draggable={canDetachPane}
+                title={canDetachPane ? '拖动标题可分离为独立标签页' : undefined}
+                onDragStart={(e) => {
+                  if (!canDetachPane) {
+                    e.preventDefault()
+                    return
+                  }
+                  tabDragRef.current = null
+                  paneDragRef.current = { paneId: node.id, fromTabId: tabId }
+                  e.dataTransfer.effectAllowed = 'move'
+                  try {
+                    e.dataTransfer.setData('text/plain', node.id)
+                  } catch {
+                    // ignore
+                  }
+                  setDropTarget(undefined)
+                }}
+                onDragEnd={() => {
+                  paneDragRef.current = null
+                  setPaneDropOnTabBar(false)
+                  setDropTarget(undefined)
+                }}
+                style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: T.space.xs, minWidth: 0, cursor: canDetachPane ? 'grab' : 'default' }}
               >
+                {canDetachPane && (
+                  <span aria-hidden="true" style={{ color: T.color.textFaint, fontSize: 10, letterSpacing: -2, flex: '0 0 auto' }}>
+                    ⋮⋮
+                  </span>
+                )}
                 <span style={{ width: 6, height: 6, borderRadius: 3, background: T.color.success, flex: '0 0 auto' }} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {(() => {
@@ -978,6 +1160,24 @@ export function App(): JSX.Element {
                     if (name !== undefined && name !== '') return `${name} · ${draft?.user ?? ''}@${draft?.host ?? ''}:${draft?.port ?? ''}`
                     return `${draft?.protocol ?? ''} ${draft?.user ?? ''}@${draft?.host ?? ''}:${draft?.port ?? ''}`.trim()
                   })()}
+                </span>
+                <span
+                  data-testid="pane-window-id"
+                  data-window-id={windowIdOf(sessionId)}
+                  title={`窗口标识：${windowIdOf(sessionId)}（同名窗口可用此标识区分）`}
+                  style={{
+                    flex: '0 0 auto',
+                    padding: '0 5px',
+                    borderRadius: 999,
+                    border: `1px solid ${T.color.border}`,
+                    background: T.color.bg,
+                    color: T.color.textDim,
+                    fontFamily: T.font.mono,
+                    fontSize: 10,
+                    lineHeight: '16px',
+                  }}
+                >
+                  {windowIdOf(sessionId)}
                 </span>
               </span>
               <Menu
@@ -1049,6 +1249,13 @@ export function App(): JSX.Element {
                         void refreshHistory()
                       })()
                     },
+                  },
+                  {
+                    label: '分离为独立标签页',
+                    testId: 'pane-detach-menu',
+                    disabled: !canDetachPane,
+                    title: canDetachPane ? '将当前窗格分离为独立标签页' : '单窗格标签页无需分离',
+                    onClick: () => detachPaneToTab(node.id, tabId, tabsRef.current.length),
                   },
                   {
                     label: '关闭窗格',
@@ -1131,6 +1338,7 @@ export function App(): JSX.Element {
                 key={node.id}
                 sessionId={sessionId}
                 paneId={node.id}
+                active={tabActive}
                 onData={(data) => {
                   if (disconnectedRef.current[node.id] === true) {
                     // 已断开：按回车触发重连（保留屏幕内容），其它按键不发送
@@ -1171,6 +1379,9 @@ export function App(): JSX.Element {
 
   const connectedCount = Object.keys(sessionOf).length
   const approvalCount = Object.keys(approvals).length
+  const runningAiCount = aiFeed.filter((item) => item.status === 'running').length
+  const sidebarCompact = sidebarW < 252
+  const sidebarTight = sidebarW < 208
 
   useEffect(() => {
     initHighlightRules()
@@ -1323,7 +1534,7 @@ export function App(): JSX.Element {
                 color: T.color.textDim,
               }}
             >
-              <span style={{ marginRight: 'auto' }}>会话与历史</span>
+              <span style={{ marginRight: 'auto', fontWeight: 600, letterSpacing: 0.2 }}>{sidebarTight ? '会话' : '会话与历史'}</span>
               <button
                 type="button"
                 data-testid="sidebar-collapse"
@@ -1336,9 +1547,9 @@ export function App(): JSX.Element {
                   setSidebarCollapsed(true)
                   setSidebarPeek(false)
                 }}
-                style={{ ...iconButton, padding: '0 6px' }}
+                style={{ ...iconButton, padding: sidebarTight ? '2px 4px' : '3px 8px' }}
               >
-                吸附
+                {sidebarTight ? '吸' : '吸附'}
               </button>
               <button
                 type="button"
@@ -1353,9 +1564,9 @@ export function App(): JSX.Element {
                   setSidebarCollapsed(false)
                   setSidebarPeek(false)
                 }}
-                style={{ ...iconButton, padding: '0 6px' }}
+                style={{ ...iconButton, padding: sidebarTight ? '2px 4px' : '3px 8px' }}
               >
-                隐藏
+                {sidebarTight ? '隐' : '隐藏'}
               </button>
             </div>
           )}
@@ -1381,6 +1592,20 @@ export function App(): JSX.Element {
                 return
               }
               // 双击：参数与密码都由主进程从会话库取，渲染层不接触明文密码
+              // 本地终端无需认证：双击直接打开新标签连接
+              if (x.protocol === 'local') {
+                openDraft({
+                  sessionId: x.id,
+                  deviceId: x.id,
+                  protocol: 'local',
+                  ...(x.name !== '' ? { title: x.name } : {}),
+                  host: '',
+                  port: 0,
+                  user: '',
+                  password: '',
+                })
+                return
+              }
               // 只有"记住密码"且确实存了密码时才直连；否则弹表单让用户输入
               if (x.rememberPassword && x.password !== undefined && x.password !== '') {
                 openDraft({
@@ -1425,6 +1650,7 @@ export function App(): JSX.Element {
                 if (r !== undefined) setDeviceHint(`已导出到：${r.path}`)
               })()
             }}
+            compact={sidebarCompact}
           />
 
           <div
@@ -1441,28 +1667,31 @@ export function App(): JSX.Element {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                padding: `${T.space.sm}px ${T.space.md}px`,
+                gap: T.space.xs,
+                padding: sidebarTight ? '6px 8px' : `${T.space.sm}px ${T.space.md}px`,
                 borderBottom: `1px solid ${T.color.border}`,
               }}
             >
-              <span style={{ fontSize: T.font.size.sm, color: T.color.textDim }}>历史会话</span>
+              <span style={{ fontSize: T.font.size.xs, fontWeight: 600, letterSpacing: 0.3, color: T.color.textDim, whiteSpace: 'nowrap' }}>{sidebarTight ? '历史' : '历史会话'}</span>
               <span style={{ display: 'flex', gap: T.space.xs }}>
-                <button
-                  type="button"
-                  style={iconButton}
-                  onClick={() => {
-                    void (async () => {
-                      const ids = history.map((h) => h.sessionId)
-                      if (ids.length === 0) return
-                      const r = await window.coterm?.exportReport(ids, `${deviceId ?? '会话'} 历史报告`)
-                      if (r !== undefined) setReport(r)
-                    })()
-                  }}
-                >
-                  导出报告
-                </button>
-                <button type="button" data-testid="history-refresh" style={iconButton} onClick={() => void refreshHistory()}>
-                  刷新
+                {!sidebarCompact && (
+                  <button
+                    type="button"
+                    style={{ ...iconButton, padding: '2px 7px' }}
+                    onClick={() => {
+                      void (async () => {
+                        const ids = history.map((h) => h.sessionId)
+                        if (ids.length === 0) return
+                        const r = await window.coterm?.exportReport(ids, `${deviceId ?? '会话'} 历史报告`)
+                        if (r !== undefined) setReport(r)
+                      })()
+                    }}
+                  >
+                    导出报告
+                  </button>
+                )}
+                <button type="button" data-testid="history-refresh" style={{ ...iconButton, padding: sidebarTight ? '2px 5px' : '3px 8px' }} onClick={() => void refreshHistory()}>
+                  {sidebarTight ? '刷' : '刷新'}
                 </button>
               </span>
             </div>
@@ -1479,6 +1708,7 @@ export function App(): JSX.Element {
                 <div
                   key={h.sessionId}
                   data-testid="history-item"
+                  className={`ct-history-item${sidebarCompact ? ' is-compact' : ''}`}
                   role="button"
                   tabIndex={0}
                   onClick={() => {
@@ -1496,32 +1726,46 @@ export function App(): JSX.Element {
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: T.space.sm,
-                    padding: `${T.space.xs}px ${T.space.md}px`,
+                    gap: sidebarTight ? 6 : T.space.sm,
+                    padding: sidebarTight ? `5px ${T.space.sm}px` : sidebarCompact ? `5px ${T.space.sm}px` : `6px ${T.space.md}px`,
                     cursor: 'pointer',
                     fontSize: T.font.size.sm,
                     color: h.status === 'closed' ? T.color.text : T.color.warn,
+                    borderLeft: `2px solid transparent`,
                   }}
                 >
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={new Date(h.startedAt).toLocaleString()}>
-                    {deviceNameOf(h.deviceId) !== undefined && deviceNameOf(h.deviceId) !== '' ? deviceNameOf(h.deviceId) : `${h.host}:${h.port}`} · {h.protocol} ·{' '}
-                    {new Date(h.startedAt).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · {h.counters.lines} 行
+                  <span
+                    title={h.status === 'closed' ? '正常结束' : '异常结束'}
+                    style={{ width: 6, height: 6, borderRadius: 3, flex: '0 0 auto', background: h.status === 'closed' ? T.color.success : T.color.warn }}
+                  />
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }} title={new Date(h.startedAt).toLocaleString()}>
+                    {deviceNameOf(h.deviceId) !== undefined && deviceNameOf(h.deviceId) !== '' ? deviceNameOf(h.deviceId) : `${h.host}:${h.port}`}
+                    {!sidebarCompact && (
+                      <span style={{ color: T.color.textFaint, fontWeight: 400 }}>
+                        {' '}· {h.protocol} · {new Date(h.startedAt).toLocaleString(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · {h.counters.lines} 行
+                      </span>
+                    )}
                   </span>
-                  <span style={{ flex: '0 0 auto', color: h.status === 'closed' ? T.color.success : T.color.warn }}>
-                    {h.status === 'closed' ? '正常' : '异常'}
-                  </span>
-                  <button
-                    type="button"
-                    title="删除该会话记录"
-                    style={{ ...iconButton, background: 'transparent', border: 'none', color: T.color.textFaint }}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      if (!window.confirm('删除这条会话记录？文件将一并删除。')) return
-                      void window.coterm?.deleteSession(h.sessionId).then(() => refreshHistory())
-                    }}
-                  >
-                    删
-                  </button>
+                  {!sidebarCompact && (
+                    <span style={{ flex: '0 0 auto', fontSize: T.font.size.xs, color: h.status === 'closed' ? T.color.success : T.color.warn }}>
+                      {h.status === 'closed' ? '正常' : '异常'}
+                    </span>
+                  )}
+                  {!sidebarCompact && (
+                    <button
+                      type="button"
+                      title="删除该会话记录"
+                      className="ct-row-action"
+                      style={{ ...iconButton, padding: '1px 4px', background: 'transparent', border: 'none', color: T.color.textFaint }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (!window.confirm('删除这条会话记录？文件将一并删除。')) return
+                        void window.coterm?.deleteSession(h.sessionId).then(() => refreshHistory())
+                      }}
+                    >
+                      删
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -1554,6 +1798,7 @@ export function App(): JSX.Element {
               // ignore
             }
           }}
+          className="ct-resizer"
           style={{ flex: '0 0 5px', cursor: 'col-resize', alignSelf: 'stretch', background: T.color.border }}
         />
         )}
@@ -1562,13 +1807,82 @@ export function App(): JSX.Element {
           {!zen && (
           <div
             data-testid="tab-bar"
-            style={{ display: 'flex', alignItems: 'stretch', height: 30, flex: '0 0 auto', background: T.color.panel, borderBottom: `1px solid ${T.color.border}`, overflowX: 'auto', overflowY: 'hidden' }}
+            data-pane-drop={paneDropOnTabBar ? '1' : undefined}
+            onDragOverCapture={(e) => {
+              const tabFrom = tabDragRef.current
+              if (tabFrom !== null) {
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                setPaneDropOnTabBar(false)
+                const next = resolveTabInsertIndex(e.currentTarget, e.clientX, tabFrom)
+                setTabDropIndicator((prev) => (prev !== null && prev.slot === next.slot && prev.left === next.left ? prev : next))
+                return
+              }
+              const drag = paneDragRef.current
+              if (drag === null) return
+              const fromTree = treesRef.current[drag.fromTabId]
+              if (fromTree === undefined || leaves(fromTree).length <= 1) return
+              e.preventDefault()
+              e.dataTransfer.dropEffect = 'move'
+              setTabDropIndicator(null)
+              if (!paneDropOnTabBar) setPaneDropOnTabBar(true)
+            }}
+            onDragLeaveCapture={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              const insideByCoord = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+              if (insideByCoord || e.currentTarget.contains(e.relatedTarget as Node | null)) return
+              setPaneDropOnTabBar(false)
+              setTabDropIndicator(null)
+            }}
+            onDropCapture={(e) => {
+              const tabFrom = tabDragRef.current
+              if (tabFrom !== null) {
+                e.preventDefault()
+                tabDragRef.current = null
+                const next = resolveTabInsertIndex(e.currentTarget, e.clientX, tabFrom)
+                setTabDropIndicator(null)
+                setTabs((ts) => {
+                  const fromIdx = ts.findIndex((x) => x.id === tabFrom)
+                  const toIdx = ts.findIndex((x) => x.id === next.slot)
+                  if (fromIdx < 0) return ts
+                  const nextTs = [...ts]
+                  const [moved] = nextTs.splice(fromIdx, 1)
+                  // next.slot 是按拖拽前的间隙计算的：从前往后移动时移除源标签后索引减一
+                  const targetIdx = fromIdx < next.slot ? next.slot - 1 : next.slot
+                  if (targetIdx === fromIdx && toIdx >= 0) return ts
+                  nextTs.splice(targetIdx, 0, moved!)
+                  return nextTs
+                })
+                return
+              }
+              const drag = paneDragRef.current
+              if (drag === null) return
+              e.preventDefault()
+              paneDragRef.current = null
+              const next = resolveTabInsertIndex(e.currentTarget, e.clientX)
+              setTabDropIndicator(null)
+              setPaneDropOnTabBar(false)
+              detachPaneToTab(drag.paneId, drag.fromTabId, next.slot)
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'stretch',
+              height: 34,
+              flex: '0 0 auto',
+              position: 'relative',
+              background: paneDropOnTabBar ? 'rgba(77,159,255,0.08)' : T.color.panel,
+              borderBottom: `1px solid ${T.color.border}`,
+              boxShadow: paneDropOnTabBar ? `inset 0 0 0 1px ${T.color.accent}` : 'inset 0 0 0 1px transparent',
+              overflowX: 'auto',
+              overflowY: 'hidden',
+            }}
           >
             <button
               type="button"
               data-testid="sidebar-toggle"
               data-sidebar-state={sidebarHidden ? 'hidden' : sidebarCollapsed ? 'rail' : 'open'}
               title={sidebarHidden ? '显示会话栏' : sidebarCollapsed ? '完全隐藏会话栏' : '吸附隐藏会话栏（停靠→细条→隐藏）'}
+              className="ct-tab-action"
               onClick={() => {
                 if (sidebarPeekTimerRef.current !== undefined) {
                   clearTimeout(sidebarPeekTimerRef.current)
@@ -1587,21 +1901,41 @@ export function App(): JSX.Element {
                   setSidebarPeek(false)
                 }
               }}
-              style={{ flex: '0 0 auto', width: 28, border: 'none', borderRight: `1px solid ${T.color.border}`, background: 'transparent', color: T.color.textDim, cursor: 'pointer', fontSize: 14 }}
+              style={{ flex: '0 0 auto', width: 34, border: 'none', borderRight: `1px solid ${T.color.border}`, background: 'transparent', color: T.color.textDim, cursor: 'pointer', fontSize: 14 }}
             >
               ☰
             </button>
             {tabs.map((t) => {
               const on = t.id === activeTab
+              const tree = trees[t.id]
+              const tabWindowIds =
+                tree === undefined
+                  ? []
+                  : leaves(tree)
+                      .map((leafId) => sessionOf[leafId])
+                      .filter((sid): sid is string => sid !== undefined && sid !== '')
+                      .map(windowIdOf)
               return (
                 <div
                   key={t.id}
                   data-testid="tab"
+                  data-tab-id={t.id}
                   data-active={on ? '1' : ''}
-                  title={t.title}
+                  title={
+                    tabWindowIds.length === 0
+                      ? t.title
+                      : `${t.title} · ${tabWindowIds.length === 1 ? tabWindowIds[0] : `${tabWindowIds.length} 个窗口：${tabWindowIds.join(', ')}`}`
+                  }
                   draggable
                   onDragStart={(e) => {
+                    if ((e.target as HTMLElement | null)?.closest('[data-testid="tab-close"]') !== null) {
+                      e.preventDefault()
+                      return
+                    }
                     tabDragRef.current = t.id
+                    paneDragRef.current = null
+                    setPaneDropOnTabBar(false)
+                    setTabDropIndicator(null)
                     e.dataTransfer.effectAllowed = 'move'
                     try {
                       e.dataTransfer.setData('text/plain', t.id)
@@ -1611,142 +1945,226 @@ export function App(): JSX.Element {
                   }}
                   onDragEnd={() => {
                     tabDragRef.current = null
+                    setTabDropIndicator(null)
                     setDropTarget(undefined)
-                  }}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    const from = tabDragRef.current
-                    tabDragRef.current = null
-                    setDropTarget(undefined)
-                    if (from === null || from === t.id) return
-                    setTabs((ts) => {
-                      const fromIdx = ts.findIndex((x) => x.id === from)
-                      const toIdx = ts.findIndex((x) => x.id === t.id)
-                      if (fromIdx < 0 || toIdx < 0) return ts
-                      const next = [...ts]
-                      const [moved] = next.splice(fromIdx, 1)
-                      next.splice(toIdx, 0, moved)
-                      return next
-                    })
                   }}
                   onClick={() => activateTab(t.id)}
-                  onMouseEnter={(e) => {
-                    if (!on) e.currentTarget.style.background = 'rgba(255,255,255,0.04)'
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!on) e.currentTarget.style.background = 'transparent'
-                  }}
+                  className={`ct-tab${on ? ' is-active' : ''}`}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 6,
-                    padding: '0 10px',
-                    maxWidth: 220,
+                    gap: 8,
+                    padding: '0 12px',
+                    maxWidth: 240,
                     cursor: 'pointer',
                     fontSize: T.font.size.sm,
                     color: on ? T.color.text : T.color.textDim,
                     background: on ? T.color.panelAlt : 'transparent',
                     borderRight: `1px solid ${T.color.border}`,
                     borderTop: on ? `2px solid ${T.color.accent}` : '2px solid transparent',
+                    fontWeight: on ? 600 : 400,
                     transition: T.transition,
                   }}
                 >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(t.replay !== undefined ? '回放 · ' : '') + (t.files !== undefined ? '文件 · ' : '') + (t.activity !== undefined ? '图谱 · ' : '') + (t.plugins !== undefined ? '插件 · ' : '') + (t.settings !== undefined ? '设置 · ' : '') + t.title}</span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{(t.replay !== undefined ? '回放 · ' : '') + (t.files !== undefined ? '文件 · ' : '') + (t.plugins !== undefined ? '插件 · ' : '') + (t.settings !== undefined ? '设置 · ' : '') + t.title}</span>
+                  {tabWindowIds.length > 0 && (
+                    <span
+                      data-testid="tab-window-id"
+                      data-window-id={tabWindowIds.length === 1 ? tabWindowIds[0] : undefined}
+                      style={{
+                        flex: '0 0 auto',
+                        fontFamily: T.font.mono,
+                        fontSize: 9,
+                        lineHeight: '14px',
+                        color: T.color.textFaint,
+                        border: `1px solid ${T.color.border}`,
+                        borderRadius: 999,
+                        padding: '0 4px',
+                      }}
+                    >
+                      {tabWindowIds.length === 1 ? tabWindowIds[0] : `${tabWindowIds.length} 窗`}
+                    </span>
+                  )}
                   <button
                     type="button"
                     data-testid="tab-close"
                     aria-label="关闭标签"
+                    className="ct-tab-close"
                     onClick={(e) => {
                       e.stopPropagation()
                       closeTab(t.id)
                     }}
-                    style={{ border: 'none', background: 'transparent', color: T.color.textFaint, cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: 2 }}
+                    style={{ border: 'none', background: 'transparent', color: T.color.textFaint, cursor: 'pointer', fontSize: 14, lineHeight: 1, padding: 2, borderRadius: 5, width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto' }}
                   >
                     ×
                   </button>
                 </div>
               )
             })}
+            {tabDropIndicator !== null && (
+              <span
+                data-testid="tab-drop-indicator"
+                style={{
+                  position: 'absolute',
+                  left: tabDropIndicator.left - 1,
+                  top: 4,
+                  bottom: 4,
+                  width: 3,
+                  borderRadius: 2,
+                  background: T.color.accent,
+                  boxShadow: `0 0 0 1px ${T.color.accentBorder}, 0 0 8px ${T.color.accent}`,
+                  pointerEvents: 'none',
+                  zIndex: 4,
+                }}
+              />
+            )}
+            {paneDropOnTabBar && (
+              <span
+                data-testid="pane-drop-hint"
+                style={{
+                  position: 'absolute',
+                  right: 10,
+                  top: 7,
+                  padding: '2px 8px',
+                  borderRadius: 5,
+                  background: T.color.panelAlt,
+                  color: T.color.accent,
+                  fontSize: T.font.size.xs,
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                  zIndex: 2,
+                }}
+              >
+                  松开：新建独立标签页
+              </span>
+            )}
           </div>
           )}
           <div
             data-testid="tab-content"
             style={{ flex: 1, display: 'flex', minWidth: 0, minHeight: 0, overflow: 'hidden', position: 'relative' }}
-            onDragOver={(e) => {
-              if (tabDragRef.current === null) return
-              if (activeTabObj === undefined || activeTabObj.replay !== undefined || activeTabObj.files !== undefined) return
+            onDragOverCapture={(e) => {
+              const draggingTabId = tabDragRef.current
+              if (draggingTabId !== null) {
+                if (draggingTabId === activeTabRef.current) return
+                if (
+                  activeTabObj === undefined ||
+                  activeTabObj.replay !== undefined ||
+                  activeTabObj.files !== undefined ||
+                  activeTabObj.plugins !== undefined ||
+                  activeTabObj.settings !== undefined
+                )
+                  return
+                const fromTree = treesRef.current[draggingTabId]
+                if (fromTree === undefined || leaves(fromTree).length > 1) return
+                const targetTree = treesRef.current[activeTabRef.current]
+                if (targetTree !== undefined && leaves(targetTree).length >= MAX_PANES) {
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'none'
+                  setDropTarget(undefined)
+                  return
+                }
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+                setTabDropIndicator(null)
+                setPaneDropOnTabBar(false)
+                const target = resolvePaneDrop(e.currentTarget, e.clientX, e.clientY)
+                if (target === undefined) return
+                setDropTarget((prev) =>
+                  prev !== undefined &&
+                  prev.paneId === target.paneId &&
+                  prev.zone === target.zone &&
+                  prev.left === target.left &&
+                  prev.top === target.top &&
+                  prev.width === target.width &&
+                  prev.height === target.height
+                    ? prev
+                    : target,
+                )
+                return
+              }
+              if (paneDragRef.current === null) return
               e.preventDefault()
               e.dataTransfer.dropEffect = 'move'
-              const container = e.currentTarget
-              const paneEl = (e.target as HTMLElement).closest('[data-pane-id]')
-              if (!(paneEl instanceof HTMLElement)) return
-              const paneId = paneEl.dataset['paneId']
-              if (paneId === undefined) return
-              const pr = paneEl.getBoundingClientRect()
-              const cr = container.getBoundingClientRect()
-              const rx = (e.clientX - pr.left) / Math.max(1, pr.width)
-              const ry = (e.clientY - pr.top) / Math.max(1, pr.height)
-              const cand: Array<['left' | 'right' | 'top' | 'bottom', number]> = [
-                ['left', rx],
-                ['right', 1 - rx],
-                ['top', ry],
-                ['bottom', 1 - ry],
-              ]
-              cand.sort((a, b) => a[1] - b[1])
-              const zone = cand[0][0]
-              const rect =
-                zone === 'left'
-                  ? { left: pr.left - cr.left, top: pr.top - cr.top, width: pr.width / 2, height: pr.height }
-                  : zone === 'right'
-                    ? { left: pr.left - cr.left + pr.width / 2, top: pr.top - cr.top, width: pr.width / 2, height: pr.height }
-                    : zone === 'top'
-                      ? { left: pr.left - cr.left, top: pr.top - cr.top, width: pr.width, height: pr.height / 2 }
-                      : { left: pr.left - cr.left, top: pr.top - cr.top + pr.height / 2, width: pr.width, height: pr.height / 2 }
-              setDropTarget({ paneId, zone, ...rect })
             }}
-            onDragLeave={(e) => {
-              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+            onDragLeaveCapture={(e) => {
+              const r = e.currentTarget.getBoundingClientRect()
+              const insideByCoord = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+              if (insideByCoord || e.currentTarget.contains(e.relatedTarget as Node | null)) return
               setDropTarget(undefined)
             }}
-            onDrop={(e) => {
+            onDropCapture={(e) => {
               const from = tabDragRef.current
+              if (from === null) return
+              const target = resolvePaneDrop(e.currentTarget, e.clientX, e.clientY) ?? dropTarget
               tabDragRef.current = null
-              const target = dropTarget
               setDropTarget(undefined)
-              if (from === null || target === undefined) return
+              setTabDropIndicator(null)
+              setPaneDropOnTabBar(false)
+              if (target === undefined) return
               e.preventDefault()
               moveTabIntoSplit(from, target.paneId, target.zone)
             }}
           >
-            {activeTabObj !== undefined && activeTabObj.activity !== undefined ? (
-              <ActivityView sessions={sessions.map((s) => ({ id: s.id, name: s.name }))} onOpenReplay={replaySession} />
-            ) : activeTabObj !== undefined && activeTabObj.plugins !== undefined ? (
-              <PluginsPanel />
-            ) : activeTabObj !== undefined && activeTabObj.settings !== undefined ? (
-              <ShortcutsView />
-            ) : activeTabObj !== undefined && activeTabObj.files !== undefined ? (
-              <FileBrowser api={connFileApi(activeTabObj.files.connId)} title={`文件（${activeTabObj.files.protocol.toUpperCase()}）`} subtitle={activeTabObj.files.label} progressKey={activeTabObj.files.connId} testId="file-tab" />
-            ) : activeTabObj !== undefined && activeTabObj.replay !== undefined ? (
-              <ReplayView content={activeTabObj.replay} onClose={() => closeTab(activeTab)} />
-            ) : (
-              renderNode(root, [])
-            )}
+            {tabs.map((t) => {
+              const special =
+                t.plugins !== undefined || t.settings !== undefined || t.files !== undefined || t.replay !== undefined
+              if (special) {
+                if (t.id !== activeTab) return null
+                return (
+                  <div key={t.id} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                    {t.plugins !== undefined ? (
+                      <PluginsPanel />
+                    ) : t.settings !== undefined ? (
+                      <ShortcutsView />
+                    ) : t.files !== undefined ? (
+                      <FileBrowser api={connFileApi(t.files.connId)} title={`文件（${t.files.protocol.toUpperCase()}）`} subtitle={t.files.label} progressKey={t.files.connId} testId="file-tab" />
+                    ) : t.replay !== undefined ? (
+                      <ReplayView content={t.replay} onClose={() => closeTab(t.id)} />
+                    ) : null}
+                  </div>
+                )
+              }
+              const visible = t.id === activeTab
+              const tree = trees[t.id] ?? { type: 'leaf' as const, id: 'p1' }
+              return (
+                <div
+                  key={t.id}
+                  data-testid={`tab-pane-${t.id}`}
+                  aria-hidden={!visible}
+                  style={{ flex: 1, minWidth: 0, minHeight: 0, display: visible ? 'flex' : 'none', flexDirection: 'column', position: 'relative' }}
+                >
+                  {renderNode(tree, [], t.id)}
+                </div>
+              )
+            })}
             {dropTarget !== undefined && (
               <div
                 data-testid="drop-hint"
+                data-zone={dropTarget.zone}
                 style={{
                   position: 'absolute',
                   left: dropTarget.left,
                   top: dropTarget.top,
                   width: dropTarget.width,
                   height: dropTarget.height,
-                  background: 'rgba(47,129,247,0.25)',
-                  border: '1px solid #2f81f7',
+                  background: 'rgba(47,129,247,0.22)',
+                  border: `2px solid ${T.color.accent}`,
+                  borderRadius: T.radius.md,
+                  boxShadow: `inset 0 0 0 1px ${T.color.accentBorder}, 0 0 18px rgba(77,159,255,0.22)`,
                   pointerEvents: 'none',
                   zIndex: 10,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: T.color.text,
+                  fontSize: T.font.size.sm,
+                  fontWeight: 600,
+                  letterSpacing: 0.2,
                 }}
-              />
+              >
+                松开：{ZONE_LABEL[dropTarget.zone]}分屏
+              </div>
             )}
           </div>
         </main>
@@ -1774,6 +2192,7 @@ export function App(): JSX.Element {
                 // ignore
               }
             }}
+            className="ct-resizer"
             style={{ flex: '0 0 5px', cursor: 'col-resize', alignSelf: 'stretch', background: T.color.border }}
           />
         )}
@@ -1818,7 +2237,7 @@ export function App(): JSX.Element {
         </aside>
       )}
       {!zen && aiOpen && (
-          <AiPanel width={rightW} approvals={Object.values(approvals)} feed={aiFeed} onResolve={resolveApproval} onClose={() => setAiOpen(false)} />
+          <AiPanel width={rightW} approvals={Object.values(approvals)} feed={aiFeed} onResolve={resolveApproval} onCancel={cancelAiCommand} onClose={() => setAiOpen(false)} />
         )}
         {!zen && filePanel !== undefined && <FilePanel sessionId={filePanel.sessionId} width={rightW} initialDir={filePanel.initialDir} label={filePanel.label} onClose={() => setFilePanel(undefined)} />}
         {!zen && trajOpen && (
@@ -1838,41 +2257,39 @@ export function App(): JSX.Element {
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: T.space.md,
-          height: 24,
-          padding: `0 ${T.space.md}px`,
-          background: T.color.panelAlt,
+          gap: 6,
+          height: 28,
+          padding: '0 10px',
+          background: T.color.panel,
           borderTop: `1px solid ${T.color.border}`,
           fontSize: T.font.size.xs,
           color: T.color.textDim,
           flex: '0 0 auto',
         }}
       >
-        <span style={{ color: connectedCount > 0 ? T.color.success : T.color.textFaint }}>
-          {connectedCount > 0 ? `● 已连接 ${connectedCount} 个会话` : '○ 未连接'}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: connectedCount > 0 ? T.color.success : T.color.textFaint, fontWeight: 500 }}>
+          <span style={{ width: 6, height: 6, borderRadius: 3, background: connectedCount > 0 ? T.color.success : T.color.textFaint }} />
+          {connectedCount > 0 ? `已连接 ${connectedCount} 个会话` : '未连接'}
         </span>
-        {deviceId !== undefined && <span>· {deviceId}</span>}
+        {deviceId !== undefined && <span style={{ color: T.color.textFaint }}>· {deviceId}</span>}
         <div style={{ flex: 1 }} />
-        <span title="当前运行的构建时间（用于确认是否已是最新包）" data-testid="build-info">
+        <span title="当前运行的构建时间（用于确认是否已是最新包）" data-testid="build-info" style={{ color: T.color.textFaint, whiteSpace: 'nowrap' }}>
           构建 {build === undefined || build.builtAt === '' ? '未知' : new Date(build.builtAt).toLocaleString('zh-CN', { hour12: false })}
         </span>
-        <span title="会话保存目录">数据：{sessionsDir}</span>
-        <button type="button" data-testid="activity-toggle" style={{ ...iconButton, background: 'transparent', border: 'none', color: T.color.textDim }} onClick={openActivityTab} title="工程活动图谱：多会话泳道 / 节点关系 / 意图识别">
-          图谱
-        </button>
-        <button type="button" data-testid="trajectory-toggle" style={{ ...iconButton, background: 'transparent', border: 'none', color: trajOpen ? T.color.accent : T.color.textDim }} onClick={() => setTrajOpen((v) => !v)} title="使用轨迹（命令/文件/审批）">
+        <span title="会话保存目录" style={{ color: T.color.textFaint, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>数据：{sessionsDir}</span>
+        <button type="button" data-testid="trajectory-toggle" className={`ct-status-btn${trajOpen ? ' is-active' : ''}`} onClick={() => setTrajOpen((v) => !v)} title="使用轨迹（命令/文件/审批）">
           轨迹
         </button>
-        <button type="button" data-testid="ai-toggle" style={{ ...iconButton, background: 'transparent', border: 'none', color: approvalCount > 0 ? T.color.warn : T.color.textDim }} onClick={() => setAiOpen((v) => !v)} title="AI 操作与待确认命令">
-          AI{approvalCount > 0 ? ` (${approvalCount})` : ''}
+        <button type="button" data-testid="ai-toggle" className={`ct-status-btn${approvalCount > 0 ? ' is-warn' : runningAiCount > 0 ? ' is-active' : ''}`} onClick={() => setAiOpen((v) => !v)} title="AI 操作与待确认命令">
+          AI{runningAiCount > 0 ? ` · ${runningAiCount} 运行中` : ''}{approvalCount > 0 ? ` (${approvalCount})` : ''}
         </button>
-        <button type="button" style={{ ...iconButton, background: 'transparent', border: 'none', color: T.color.textDim }} onClick={openPluginsTab} data-testid="status-rules">
+        <button type="button" className="ct-status-btn" onClick={openPluginsTab} data-testid="status-rules">
           插件
         </button>
-        <button type="button" data-testid="settings-toggle" style={{ ...iconButton, background: 'transparent', border: 'none', color: T.color.textDim }} onClick={openSettingsTab} title="快捷键设置">
+        <button type="button" data-testid="settings-toggle" className="ct-status-btn" onClick={openSettingsTab} title="快捷键设置">
           设置
         </button>
-        <button type="button" data-testid="zen-toggle" style={{ ...iconButton, background: 'transparent', border: 'none', color: T.color.textDim }} onClick={() => setZen(true)} title="纯净窗口模式：隐藏会话栏/标签栏/工具栏/状态栏（Ctrl+Shift+Z）">
+        <button type="button" data-testid="zen-toggle" className="ct-status-btn" onClick={() => setZen(true)} title="纯净窗口模式：隐藏会话栏/标签栏/顶部工具栏/状态栏（Ctrl+Shift+Z）">
           纯净
         </button>
       </footer>
@@ -1905,8 +2322,15 @@ export function App(): JSX.Element {
       {editing !== undefined && (
         <Dialog
           testId="device-editor"
+          width={620}
           title={editing.session === undefined ? '新建会话' : '编辑会话'}
-          subtitle={editing.session === undefined ? '保存后双击列表即可直接连接' : `${editing.session.protocol} ${editing.session.host}:${editing.session.port}`}
+          subtitle={
+            editing.session === undefined
+              ? '填写连接信息，保存后可在左侧会话列表直接打开'
+              : editing.session.protocol === 'local'
+                ? '本地终端'
+                : `${editing.session.protocol.toUpperCase()} · ${editing.session.host}:${editing.session.port}`
+          }
           onClose={closeEditor}
         >
           <SessionForm
@@ -1980,6 +2404,8 @@ export function App(): JSX.Element {
                 charset: values.options.charset,
                 ...(values.options.privateKeyPath === undefined ? {} : { privateKeyPath: values.options.privateKeyPath }),
                 ...(values.passphrase === undefined ? {} : { passphrase: values.passphrase }),
+                ...(values.options.localShell === undefined || values.options.localShell === '' ? {} : { shell: values.options.localShell }),
+                ...(values.options.localCwd === undefined || values.options.localCwd === '' ? {} : { cwd: values.options.localCwd }),
               })
             }}
             onCancel={closeEditor}

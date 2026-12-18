@@ -39,7 +39,7 @@ CoTerm 主进程 /mcp（127.0.0.1:<随机端口>）
 | `<dataDir>/mcp.json` | CoTerm 启动时写出的发现文件（`url` / `token` / `pid` / `startedAt`，权限 0600） |
 | `$XDG_CACHE_HOME/coterm/opencode-mcp-tools.json`（默认 `~/.cache/coterm/opencode-mcp-tools.json`） | 代理成功 `tools/list` 后的工具清单缓存；CoTerm 未运行时用于启动兜底，避免 opencode 报 `failed to get tools` |
 | `CoTerm/packages/app-main/src/mcp/server.ts` | CoTerm 侧 MCP HTTP 服务、Bearer 鉴权与发现文件写入 |
-| `CoTerm/packages/app-main/src/mcp/tools.ts` | 18 个 `coterm_*` 工具定义 |
+| `CoTerm/packages/app-main/src/mcp/tools.ts` | 22 个 `coterm_*` 工具定义 |
 | `CoTerm/packages/app-main/src/main.ts` | 启动 MCP Server，注入 `api.agent`、轨迹、多源活动采集与 `dataDir` |
 | `CoTerm/docs/AGENT_INTEGRATION.md` | CoTerm 侧 MCP 原理、工具集与实测记录 |
 | `CoTerm/e2e/mcp-agent-drive.spec.ts` | 真实 Electron + MCP Client 驱动终端端到端测试 |
@@ -56,11 +56,11 @@ CoTerm 主进程 /mcp（127.0.0.1:<随机端口>）
    ```bash
    node scripts/setup-opencode-mcp.mjs --check
    ```
-   - 不带 `--check` 只写配置；带 `--check` 会立即启动本地代理并调用 `tools/list`，输出工具数量（正常为 15）。
+   - 不带 `--check` 只写配置；带 `--check` 会立即启动本地代理并调用 `tools/list`，输出工具数量（正常为 22；未启用轨迹时 19）。
    - 指定其他 opencode 配置：`node scripts/setup-opencode-mcp.mjs --config /path/to/opencode.jsonc`
    - 指定发现文件：`--discovery /path/to/mcp.json`；删除配置：`--remove`
 3. **重启 opencode**：退出当前 opencode 进程后重新启动（配置和 MCP 工具列表只在进程启动时加载，当前会话不会热更新）。
-4. 在新会话中确认工具列表中出现了 `coterm_*`（共 18 个）：例如 `coterm_list_sessions` 查活动会话、`coterm_list_devices` 查已保存会话、`coterm_open_session({name:"61"})` 直接打开已保存设备（秒级，且 CoTerm 窗口会立即出现该会话的实时终端标签页，人类可观察 AI 每条操作）。
+4. 在新会话中确认工具列表中出现了 `coterm_*`（共 22 个）：例如 `coterm_list_sessions` 查活动会话、`coterm_list_devices` 查已保存会话、`coterm_open_session({name:"61"})` 直接打开已保存设备（秒级，且 CoTerm 窗口会立即出现该会话的实时终端标签页，人类可观察 AI 每条操作）。
 
 > 若 opencode 配置被其他工具/同步流程覆盖，重新执行第 2 步并重启 opencode 即可。
 
@@ -97,10 +97,12 @@ CoTerm 主进程 /mcp（127.0.0.1:<随机端口>）
 ## 5. 工作流程（opencode 启动到工具调用）
 
 1. opencode 读取配置，看到 `mcp.coterm`（`type: local`），启动 `node coterm-mcp-proxy.mjs ...`，使用 stdin/stdout 通信。
-2. opencode 发 `initialize` / `tools/list`；代理读取候选 `mcp.json`，选 mtime 最新的可用条目，创建 `StreamableHTTPClientTransport` 连接 `url`，带 `Authorization: Bearer <token>`，转发 `tools/list`，返回 18 个 `coterm_*` 工具。
-3. Agent 调 `coterm_list_devices` / `coterm_open_session` / `coterm_open_sessions` / `coterm_send_command` / `coterm_read_lines` / `coterm_get_events` 等；代理通过 HTTP 转发 `tools/call`，CoTerm 主进程把调用交给 `AgentBridge` → `DeviceSession` / `CommandExecutor`。Agent 新建会话时主进程通过 `coterm:external-session` 通知渲染层，CoTerm 立即打开绑定同一 `sessionId` 的终端标签页，人机同屏观察。
+2. opencode 发 `initialize` / `tools/list`；代理读取候选 `mcp.json`，选 mtime 最新的可用条目，创建 `StreamableHTTPClientTransport` 连接 `url`，带 `Authorization: Bearer <token>`，转发 `tools/list`，返回 22 个 `coterm_*` 工具。
+3. Agent 调 `coterm_list_devices` / `coterm_open_session` / `coterm_open_sessions` / `coterm_send_command` / `coterm_read_lines` / `coterm_get_events` 等；代理通过 HTTP 转发 `tools/call`，CoTerm 主进程把调用交给 `AgentBridge` → `DeviceSession` / `CommandExecutor`。Agent 新建/操作会话时主进程通过 `coterm:external-session`、`coterm:ai-activity` 通知渲染层，CoTerm 立即打开绑定同一 `sessionId` 的终端标签页，并在 AI 活动面板展示操作信息与操作意图。
 4. 性能优化（Agent 流程）：
-   - 批量打开：需要多个窗口时用 `coterm_open_sessions({names:["60","61","RP1","RP2"]})` 一次并发建立连接，替代多次串行 `coterm_open_session`；每个窗口返回独立 `{ok, sessionId, ...}`，单个失败不影响其余项。
+   - 操作意图：写操作/命令工具可传 `intent`（可选，建议 ≤20 字，超出 40 字自动截断；缺省按工具生成精简回退）与 `agentName`，例如 `coterm_send_command({sessionId:"s1", command:"show version", agentName:"opencode", intent:"查看设备版本"})`；批量工具支持顶层 `intent` 与每项 `targets[].intent`。意图只写一句目的，不要长段解释；只读/等待类工具无需传意图，也不会刷屏 AI 活动。
+   - 批量打开：需要多个窗口时用 `coterm_open_sessions({names:["60","61","RP1","RP2"], intent:"巡检设备", concurrency:8})` 一次并发建立连接（单次最多 200 个、并发 8~32），替代多次串行 `coterm_open_session`；每个窗口返回独立 `{ok, sessionId, windowId, ...}`，单个失败不影响其余项。
+   - 批量下发：多个窗口/同名终端建议先用 `coterm_list_sessions` 获取 `sessionId` / `windowId` / `title`，再用 `coterm_send_commands({windowIds:[...], command:"show version"})` 并发下发（单次最多 200 个目标、默认并发 8、最大 32）；长任务用 `coterm_start_commands` → `coterm_wait_commands` 并发轮询，必要时 `coterm_cancel_commands`。返回逐项 `{ok, sessionId, windowId, result|error}`，失败项互不影响。
    - 控制上下文体积：`coterm_get_trajectory` 默认 `limit=200`、`coterm_search_trajectory` 默认 `50`；`coterm_activity_graph` 默认 `limit=50` 且 `compact=true`（移除节点 `evidence` 与边 `id`，需要完整结构传 `compact:false`）；`coterm_activity_swimlanes` 默认 `limit=50`、`coterm_activity_intents` 默认 `limit=100`。优先用 `coterm_read_lines(sinceN)`、`coterm_get_events(sinceSeq)` 增量读取，避免每轮拉取全量。
    - 热路径成本：opencode 下的代理进程常驻，热调用实测约 3–5ms；实际耗时主要来自超大 JSON 进入 Agent 上下文、串行工具轮次与 SSH 握手，因此批量工具 + 紧凑输出 + 增量读取比微调代理转发更有效。实测 `coterm_activity_graph` 默认响应由约 1.1MB 降至约 97KB（`limit=50` + `compact=true`，约 11× 缩减）；E2E 中 `coterm_open_sessions(["61","62"])` 并行打开 2 个本地会话耗时约 53ms（单开约 52ms）。
 4. CoTerm 重启后：旧 HTTP 连接失效；`mcp.json` 被重写（url/token/mtime 变化）。代理在下一次 `tools/list` 或 `tools/call` 时发现缓存 key 失效（或调用异常后重置缓存），自动连接新端口/新 token，无需修改 opencode 配置。
@@ -145,7 +147,7 @@ opencode 配置与 MCP server 进程在启动时初始化；修改 `opencode.jso
 
 ### 6.7 与 MCP 工具语义/安全的边界
 
-- CoTerm MCP 共 18 个工具（活动会话/已保存会话列表与秒开/命令/读行/事件/分屏尺寸/断开/审批查询与决策/轨迹/工程活动图谱）；Agent 打开的会话会同步显示在 CoTerm 窗口。
+- CoTerm MCP 共 22 个工具（活动会话/已保存会话列表与秒开/命令/读行/事件/分屏尺寸/断开/审批查询与决策/轨迹/工程活动图谱）；Agent 打开的会话会同步显示在 CoTerm 窗口。
 - 命令执行统一经 `DeviceSession` 与 `CommandExecutor`，AI 操作会在行号栏、轨迹事件中标记 `actor.kind = "ai"`，可审计、可回放。
 - 危险命令命中策略后返回 `pending_approval`，不会直接发送。生产中应把审批决策视为人工确认环节；当前 MCP 是**单一本地 token**，尚未实现多 Agent 身份隔离，请勿把该 token 暴露给不可信客户端，并避免让 Agent 自行批准危险命令。
 

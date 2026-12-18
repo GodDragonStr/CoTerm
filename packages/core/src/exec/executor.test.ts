@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { CommandExecutor } from './executor.js'
+import { CommandExecutor, type CommandExecutorOptions } from './executor.js'
 import { EventBus, type CotermEvent } from '../obs/events.js'
 import { Metrics } from '../obs/metrics.js'
 import { zteZxr10 } from '../device/profiles/zte-zxr10.js'
 import type { LineKind, TranscriptLine } from '../transcript/types.js'
 
-function harness() {
+function harness(extra: Partial<CommandExecutorOptions> = {}) {
   const bus = new EventBus()
   const lines: Array<(l: TranscriptLine) => void> = []
   const io = {
@@ -15,7 +15,7 @@ function harness() {
       return () => {}
     },
   }
-  const ex = new CommandExecutor({ io, bus, metrics: new Metrics(), profile: zteZxr10, defaultTimeoutMs: 1000 })
+  const ex = new CommandExecutor({ io, bus, metrics: new Metrics(), profile: zteZxr10, defaultTimeoutMs: 1000, ...extra })
   let n = 0
   const feed = (text: string, kind: LineKind) => {
     const line: TranscriptLine = { n: ++n, t: Date.now(), text, raw: text, wrapped: false, kind }
@@ -131,6 +131,84 @@ describe('超时后的排水（drain）语义', () => {
     feed('late line', 'output')
     expect(unsolicited.some((l) => l.text === 'late line')).toBe(true)
     expect(unsolicited.every((l) => l.cmdId === undefined)).toBe(true)
+  })
+})
+
+describe('长任务异步执行与观测', () => {
+  it('start 立即返回 cmdId，周期进度、snapshot 与 wait 可观测运行中任务', async () => {
+    const { ex, io, feed, bus } = harness({ progressIntervalMs: 5 })
+    const progress: Array<{ lineCount: number; lastLine?: string; elapsedMs: number }> = []
+    bus.subscribe((e) => {
+      if (e.type === 'command.progress') progress.push({ lineCount: e.lineCount, ...(e.lastLine === undefined ? {} : { lastLine: e.lastLine }), elapsedMs: e.elapsedMs })
+    })
+    const handle = ex.start('ping -c 100', { origin: 'agent', actor: { kind: 'ai', name: 'opencode' }, timeoutMs: 0 })
+    expect(handle.cmdId).toBeTruthy()
+    expect(io.write).toHaveBeenCalledWith('ping -c 100\r\n')
+    expect(ex.snapshot(handle.cmdId)).toMatchObject({ status: 'running', lineCount: 0 })
+    feed('ping -c 100', 'command')
+    feed('reply from 1.1.1.1', 'output')
+    await new Promise((r) => setTimeout(r, 30))
+    const snap = await ex.wait(handle.cmdId, 5)
+    expect(snap).toMatchObject({ status: 'running', lineCount: 2, lastLine: 'reply from 1.1.1.1' })
+    expect(snap?.elapsedMs).toBeGreaterThanOrEqual(0)
+    expect(progress.some((p) => p.lineCount === 2 && p.lastLine === 'reply from 1.1.1.1')).toBe(true)
+    feed('rp2#', 'prompt')
+    const r = await handle.done
+    expect(r.timedOut).toBe(false)
+    expect(ex.snapshot(handle.cmdId)?.status).toBe('ok')
+  })
+
+  it('timeoutMs=0 不自动超时，wait 立即取快照', async () => {
+    const { ex, io, feed } = harness({ defaultTimeoutMs: 10, progressIntervalMs: 0 })
+    const handle = ex.start('long-task', { origin: 'agent', timeoutMs: 0 })
+    await new Promise((r) => setTimeout(r, 30))
+    expect((await ex.wait(handle.cmdId, 0))?.status).toBe('running')
+    expect(ex.cancel(handle.cmdId)).toBe(true)
+    const r = await handle.done
+    expect(r.cancelled).toBe(true)
+    expect(io.write).toHaveBeenLastCalledWith('\x03')
+    expect(ex.snapshot(handle.cmdId)?.status).toBe('cancelled')
+    feed('rp2#', 'prompt')
+  })
+
+  it('wait 限时内完成返回 ok 快照', async () => {
+    const { ex, feed } = harness({ progressIntervalMs: 0 })
+    const handle = ex.start('show clock', { origin: 'agent' })
+    const pending = ex.wait(handle.cmdId, 200)
+    feed('rp2#', 'prompt')
+    const snap = await pending
+    expect(snap?.status).toBe('ok')
+    expect(snap?.lineCount).toBe(1)
+  })
+
+  it('cancel 运行中命令发 Ctrl+C，排空提示符前不放行队列', async () => {
+    const { ex, io, feed } = harness({ progressIntervalMs: 0 })
+    const first = ex.start('ping', { origin: 'agent', timeoutMs: 0 })
+    const second = ex.start('show clock', { origin: 'agent', timeoutMs: 0 })
+    expect(io.write).toHaveBeenCalledTimes(1)
+    expect(ex.cancel(first.cmdId)).toBe(true)
+    expect(io.write).toHaveBeenLastCalledWith('\x03')
+    expect((await first.done).cancelled).toBe(true)
+    expect(io.write).toHaveBeenCalledTimes(2)
+    feed('rp2#', 'prompt')
+    expect(io.write).toHaveBeenLastCalledWith('show clock\r\n')
+    feed('rp2#', 'prompt')
+    await second.done
+  })
+
+  it('cancel 排队中命令直接移除并 settle 为 cancelled', async () => {
+    const { ex, io, feed } = harness({ progressIntervalMs: 0 })
+    const first = ex.start('ping', { origin: 'agent', timeoutMs: 0 })
+    const second = ex.start('queued-cmd', { origin: 'agent', timeoutMs: 0 })
+    expect(ex.cancel(second.cmdId)).toBe(true)
+    const r2 = await second.done
+    expect(r2.cancelled).toBe(true)
+    expect(ex.snapshot(second.cmdId)?.status).toBe('cancelled')
+    expect(io.write).not.toHaveBeenCalledWith('queued-cmd\r\n')
+    expect(ex.cancel('missing')).toBe(false)
+    expect(await ex.wait('missing', 0)).toBeUndefined()
+    feed('rp2#', 'prompt')
+    await first.done
   })
 })
 

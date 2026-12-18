@@ -271,49 +271,66 @@ CoTerm 内置一个 **MCP（Model Context Protocol）HTTP server**，让外部 A
   # 先启动 CoTerm，再执行（会写入 ~/.config/opencode/opencode.jsonc 的 mcp.coterm 并验证）
   node scripts/setup-opencode-mcp.mjs --check
   ```
-  然后**重启 opencode**；工具列表会出现 18 个 `coterm_*` 工具。原理、字段、技术难点、故障排查与变更同步约定详见 **`docs/OPENCODE_MCP.md`**。
+  然后**重启 opencode**；工具列表会出现 22 个 `coterm_*` 工具。原理、字段、技术难点、故障排查与变更同步约定详见 **`docs/OPENCODE_MCP.md`**。
 - 其他 MCP 客户端可直接读取 `${COTERM_DATA_DIR:-$HOME/.coterm}/mcp.json` 作为 remote MCP（`url` + Bearer token）；注意每次 CoTerm 重启端口/token 会轮换，或用 `COTERM_MCP_PORT`/`COTERM_MCP_TOKEN` 固定。
 
 ### 11.3 工具集
 
 | 工具 | 作用 |
 |---|---|
-| `coterm_list_sessions` | 列出活动会话 |
+| `coterm_list_sessions` | 列出活动会话（含 `sessionId` / `windowId` / `title`，同名窗口可用 `windowId` 区分） |
 | `coterm_list_devices` | 列出会话库中已保存的设备/会话（不含密码） |
 | `coterm_open_session` | 按名称或 `deviceId` 打开一个已保存会话（自动用保存凭据），并在 CoTerm 窗口显示实时终端 |
-| `coterm_open_sessions` | 一次并行打开多个已保存会话（`names`/`deviceIds`，最多 20 个），批量返回每个会话结果 |
+| `coterm_open_sessions` | 一次并行打开多个已保存会话（`names`/`deviceIds`，最多 200 个），批量返回每个会话结果 |
 | `coterm_connect` | 按连接参数连设备，返回 `sessionId`；可带 `continuedFrom` 续接上一段会话记录；也会在 CoTerm 窗口显示终端 |
-| `coterm_send_command` | 下发命令并等待提示符，返回 `{status, output}` |
+| `coterm_send_command` | 下发命令并等待提示符，返回 `{status, output}`；支持 `sessionId` 或 `windowId` |
+| `coterm_start_command` | 异步下发长耗时命令并立即返回 `cmdId`（`timeoutMs=0` 不限时） |
+| `coterm_wait_command` | 等待异步命令完成或返回进度快照（`timeoutMs=0` 立即取快照） |
+| `coterm_cancel_command` | 取消运行中/排队中的异步命令 |
+| `coterm_send_commands` | 向多个窗口并发下发命令（最多 200 个目标，默认并发 8、最大并发 32），返回逐窗口独立结果与 `windowId` |
+| `coterm_start_commands` | 向多个窗口并发启动异步命令并返回各自 `cmdId` |
+| `coterm_wait_commands` | 并发等待多个窗口的异步命令完成或返回进度快照 |
+| `coterm_cancel_commands` | 并发取消多个窗口的异步命令 |
 | `coterm_read_lines` | 按行号增量读取输出 |
 | `coterm_get_events` | 按 seq 增量拉取事件（行/命令/错误/断开/审批） |
 | `coterm_resize` | 调整行列数 |
 | `coterm_disconnect` | 断开会话 |
 | `coterm_list_approvals` | 列出待人工确认的危险命令 |
 | `coterm_resolve_approval` | 批准 / 拒绝待确认命令 |
+| `coterm_get_trajectory` | 按条件查询轨迹（设备/时间/关键词/类型） |
+| `coterm_search_trajectory` | 按关键字搜索轨迹 |
+| `coterm_summary_trajectory` | 轨迹摘要（命令/文件路径/错误 Top） |
 | `coterm_activity_graph` | 工程活动图谱：终端会话/命令/文件/审批/意图 + Git/Dagu/PostgreSQL 外部节点与关系 |
 | `coterm_activity_swimlanes` | 多源活动泳道（终端会话 + Git 仓库 / Dagu DAG / PostgreSQL 数据库） |
 | `coterm_activity_intents` | 意图识别（终端操作意图 + 代码提交/工作流执行/数据库活动） |
 
+> 说明：未启用轨迹时基础工具为 19 个；启用轨迹（默认）再增加 3 个轨迹与活动工具，共 22 个。批量工具单次最多 200 个目标、并发度默认 8、上限 32。
+
 ### 11.4 人机共视（人类看得到 AI 的操作）
 
 - 终端左侧行号栏对 **AI 下发的命令**显示紫色 `AI` 标记；命令回显与输出照常进入会话记录（可回放）。
-- 底部状态栏 **「AI」** 按钮打开右侧「AI 活动」面板：按时间列出 AI/Agent 的每条命令（含 agent 名）。
+- 每个终端窗口在窗格标题栏显示短窗口标识（`W…`），同一会话名/设备多开时也能区分；AI 面板的每条命令、并发任务卡片与终端事件均标注 `windowId` / 窗口名。
+- 底部状态栏 **「AI」** 按钮打开右侧「AI 活动」面板：按时间列出 AI/Agent 的每条命令与操作（含 agent 名、下发窗口与**操作意图**）；支持并发批量下发，按窗口展示运行中/完成/失败/取消状态、耗时与输出预览。
+- **操作意图**：MCP 写操作/命令工具支持可选 `intent`（简短精炼，建议 ≤20 字；超长 40 字自动截断；缺省生成“执行终端命令”等精简回退）和 `agentName`；批量命令支持顶层意图与 `targets[].intent` 逐项覆盖。面板中命令卡展示“意图 + 命令”，打开/连接/断开/调整尺寸/审批等操作展示“意图 + 操作名”，不记录只读/轮询类调用以免刷屏。
 - **危险命令拦截**：AI 下发命中名单的命令（默认 `reload / reboot / reset / format / delete / undo / erase / shutdown / write erase / commit / no ...`）时不会立即发送，面板弹出确认卡；人类点「执行」才发送，点「拒绝」或超时（60s）则丢弃。有待确认时按钮高亮并自动展开面板。
 
-> Agent 名由请求方自报（`coterm_send_command` 的 `agentName`）。MVP 为单 token 单身份，细粒度多 Agent 权限与 `~/.coterm/policy.json` 自定义名单为后续能力。
+> Agent 名与操作意图由请求方自报（写操作/命令工具的 `agentName` / `intent`）。MVP 为单 token 单身份，细粒度多 Agent 权限与 `~/.coterm/policy.json` 自定义名单为后续能力。
 
-## 12. 工程活动图谱（泳道 / 图谱 / 意图）
+## 12. 轨迹与工程活动图谱（时间线 / 图谱 / 摘要）
 
 ### 12.1 前端查看
 
 1. 正常连接设备并执行命令 / 传文件（SFTP/FTP）；也可配置 Git / Dagu / PostgreSQL 数据源（见 12.3）；
-2. 点底部状态栏 **「图谱」**，打开 **活动图谱** 标签页（同标签再次点击会复用已打开页）；
-3. 顶部可筛选：设备、时间范围（15 分钟 / 1 小时 / 全部）、操作者（人工 / AI）、来源（终端 / Git / Dagu / PostgreSQL）、类型（命令 / 文件 / 审批 / 外部活动）；统计栏右侧显示各数据源状态与条数（不可用会标红并悬停显示原因）；
-4. 两种视图：
+2. 点底部状态栏 **「轨迹」**，打开右侧轨迹面板；图谱已整合进轨迹面板，不再作为独立底部入口；
+3. 轨迹面板顶部可在 **时间线 / 图谱 / 摘要** 三个视图间切换：
+   - **时间线**：按设备、类型、时间范围（1 分钟 / 15 分钟 / 1 小时 / 24 小时 / 全部）和关键字筛选，支持实时刷新与点击条目回放会话；
+   - **图谱**：内嵌工程活动视图，可切换泳道/图谱，并按设备、时间范围、操作者（人工 / AI）、来源（终端 / Git / Dagu / PostgreSQL）、类型（命令 / 文件 / 审批 / 外部活动）筛选；统计栏显示各数据源状态与条数（不可用会标红并悬停显示原因）；
+   - **摘要**：命令/文件路径/错误 Top、小时分布与总量统计；
+4. 图谱两种视图：
    - **泳道**：终端每个会话一条横向时间线，Git 仓库 / Dagu DAG / PostgreSQL 数据库各一条外部泳道；命令=圆点、文件=方块、审批=菱形、外部活动=彩色菱形（Git 橙 / Dagu 紫 / PostgreSQL 青）；AI 操作带紫边；泳道上叠加**意图时间带**；
    - **图谱**：节点=会话/泳道/命令/文件/审批/外部活动/意图，关系边=会话上下文、活动时序、文件路径枢纽（跨会话上传/下载自动连链）、意图归属、审批关联；
-5. 点击节点/活动 → 右侧详情：**数据源、时间戳、操作者、上下文、操作、引用/状态/详情/指标、命令/路径/字节/耗时/错误、意图与证据、关联节点**；终端会话可点 **「打开会话回放」** 查看该会话记录；
-6. 右侧「意图识别」chips 可点选查看意图详情（终端配置下发/备份、日志采集、连通性排障、脚本执行、文件传输、设备巡检、通用操作；外部来源的代码提交、工作流执行、数据库活动）。
+5. 点击节点/活动 → 详情区：**数据源、时间戳、操作者、上下文、操作、引用/状态/详情/指标、命令/路径/字节/耗时/错误、意图与证据、关联节点**；终端会话可点 **「打开会话回放」** 查看该会话记录；
+6. 意图识别 chips 可点选查看意图详情（终端配置下发/备份、日志采集、连通性排障、脚本执行、文件传输、设备巡检、通用操作；外部来源的代码提交、工作流执行、数据库活动）。
 
 > 终端活动来自 `trajectory.jsonl`（启动时自动恢复历史）；外部活动按配置实时采集 Git log、Dagu API 与 PostgreSQL 查询结果。
 
@@ -321,7 +338,7 @@ CoTerm 内置一个 **MCP（Model Context Protocol）HTTP server**，让外部 A
 
 - **IPC**（渲染层）：`window.coterm.activityGraph(q)`、`activitySwimlanes(q)`、`activityIntents(q)`；
   `q = { deviceId?, since?, until?, q?, limit? }`。
-- **MCP**（Agent，需开启 MCP 接入）：`coterm_activity_graph`、`coterm_activity_swimlanes`、`coterm_activity_intents`，参数同上并支持 `compact`；默认 `limit` 分别为 50/50/100，`coterm_activity_graph` 默认 `compact=true`（省去节点 `evidence`/边 `id`，需要完整结构传 `compact:false`）；返回包含终端与外部来源的节点/边/意图 JSON。多会话打开用 `coterm_open_sessions({names,deviceIds})` 并行执行。
+- **MCP**（Agent，需开启 MCP 接入）：`coterm_activity_graph`、`coterm_activity_swimlanes`、`coterm_activity_intents`，参数同上并支持 `compact`；默认 `limit` 分别为 50/50/100，`coterm_activity_graph` 默认 `compact=true`（省去节点 `evidence`/边 `id`，需要完整结构传 `compact:false`）；返回包含终端与外部来源的节点/边/意图 JSON。多会话打开用 `coterm_open_sessions({names,deviceIds})` 并行执行；多窗口命令下发用 `coterm_send_commands` / `coterm_start_commands` / `coterm_wait_commands` / `coterm_cancel_commands`（单次最多 200 目标，默认并发 8、最大 32，支持 `sessionId` 与 `windowId`）。
 - **服务层**：`TrajectoryService.activityGraph / activitySwimlanes / activityIntents` + `ActivitySourcesService.collect`。
 - **原始数据**：`<dataDir>/trajectory.jsonl`（每行一个事件，可外部分析）。
 

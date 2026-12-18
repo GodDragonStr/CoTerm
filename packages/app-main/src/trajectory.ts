@@ -12,8 +12,12 @@ export interface TrajectoryEvent {
   kind: TrajectoryKind
   sessionId: string
   deviceId?: string
+  protocol?: string
+  host?: string
+  port?: number
+  user?: string
   command?: string
-  actor?: { kind: string; name?: string }
+  actor?: { kind: string; name?: string; intent?: string }
   origin?: string
   timedOut?: boolean
   errorCode?: string
@@ -41,6 +45,9 @@ export interface TrajectorySummary {
   topCommands: Array<{ command: string; count: number }>
   errors: Array<{ code: string; count: number }>
   topPaths: Array<{ path: string; count: number }>
+  firstAt: number | null
+  lastAt: number | null
+  hourly: number[]
 }
 
 export interface TrajectoryServiceOptions {
@@ -49,6 +56,12 @@ export interface TrajectoryServiceOptions {
   filePath?: string
   cap?: number
   now?: () => number
+  /** 是否记录轨迹（隐私开关 COTERM_TRAJECTORY=0）。 */
+  enabled?: boolean
+}
+
+function redactCommand(command: string): string {
+  return command.replace(/(\b(?:password|passwd|passphrase|secret)\b)(\s+(?:\d+\s+)?)(\S+)/gi, '$1$2***')
 }
 
 function bump(map: Map<string, number>, key: string): void {
@@ -70,13 +83,16 @@ export class TrajectoryService {
   private readonly now: () => number
   private readonly sessionDevice = new Map<string, string>()
   private readonly cmdSession = new Map<string, string>()
+  private readonly enabled: boolean
+  private writeQueue: Promise<void> = Promise.resolve()
   private readonly unsub: () => void
 
   constructor(o: TrajectoryServiceOptions) {
     this.cap = o.cap ?? 50_000
     this.filePath = o.filePath
     this.now = o.now ?? Date.now
-    this.unsub = o.bus.subscribe((e) => this.ingest(e))
+    this.enabled = o.enabled ?? true
+    this.unsub = this.enabled ? o.bus.subscribe((e) => this.ingest(e)) : () => {}
   }
 
   dispose(): void {
@@ -89,7 +105,7 @@ export class TrajectoryService {
    */
   loadFromDiskSync(): number {
     const path = this.filePath
-    if (path === undefined) return 0
+    if (!this.enabled || path === undefined) return 0
     let text: string
     try {
       text = readFileSync(path, 'utf8')
@@ -121,14 +137,20 @@ export class TrajectoryService {
   }
 
   private push(ev: Omit<TrajectoryEvent, 'seq' | 't'> & { t?: number }): void {
-    const record: TrajectoryEvent = { seq: this.seq + 1, t: ev.t ?? this.now(), ...ev } as TrajectoryEvent
+    if (!this.enabled) return
+    const safe = ev.command === undefined ? ev : { ...ev, command: redactCommand(ev.command) }
+    const record: TrajectoryEvent = { seq: this.seq + 1, t: safe.t ?? this.now(), ...safe } as TrajectoryEvent
     this.seq += 1
     this.buf.push(record)
     if (this.buf.length > this.cap) this.buf.splice(0, this.buf.length - this.cap)
     const path = this.filePath
     if (path !== undefined) {
-      void mkdir(dirname(path), { recursive: true })
-        .then(() => appendFile(path, `${JSON.stringify(record)}\n`, 'utf8'))
+      const line = `${JSON.stringify(record)}\n`
+      this.writeQueue = this.writeQueue
+        .then(async () => {
+          await mkdir(dirname(path), { recursive: true })
+          await appendFile(path, line, 'utf8')
+        })
         .catch(() => undefined)
     }
   }
@@ -137,7 +159,16 @@ export class TrajectoryService {
     switch (e.type) {
       case 'session.started':
         this.sessionDevice.set(e.sessionId, e.deviceId)
-        this.push({ kind: 'session.start', sessionId: e.sessionId, deviceId: e.deviceId, t: e.t })
+        this.push({
+          kind: 'session.start',
+          sessionId: e.sessionId,
+          deviceId: e.deviceId,
+          protocol: e.protocol,
+          ...(e.host === undefined || e.host === '' ? {} : { host: e.host }),
+          ...(e.port === undefined || e.port === 0 ? {} : { port: e.port }),
+          ...(e.user === undefined || e.user === '' ? {} : { user: e.user }),
+          t: e.t,
+        })
         return
       case 'session.closed':
         this.push({ kind: 'session.end', sessionId: e.sessionId, t: e.t, reason: e.reason })
@@ -210,14 +241,21 @@ export class TrajectoryService {
     return inferIntents(this.query(q), o)
   }
 
-  summary(q: { deviceId?: string } = {}): TrajectorySummary {
-    const list = q.deviceId === undefined ? this.buf : this.buf.filter((ev) => this.sessionDevice.get(ev.sessionId) === q.deviceId)
+  summary(q: TrajectoryQuery = {}): TrajectorySummary {
+    const list = this.query(q)
     const byKind: Record<string, number> = {}
     const commands = new Map<string, number>()
     const errors = new Map<string, number>()
     const paths = new Map<string, number>()
+    const hourly = new Array<number>(24).fill(0)
+    let firstAt: number | null = null
+    let lastAt: number | null = null
     for (const ev of list) {
       byKind[ev.kind] = (byKind[ev.kind] ?? 0) + 1
+      if (firstAt === null || ev.t < firstAt) firstAt = ev.t
+      if (lastAt === null || ev.t > lastAt) lastAt = ev.t
+      const hour = new Date(ev.t).getHours()
+      hourly[hour] = (hourly[hour] ?? 0) + 1
       if (ev.kind === 'command' && ev.command !== undefined) bump(commands, ev.command)
       if (ev.kind === 'command.done' && ev.errorCode !== undefined) bump(errors, ev.errorCode)
       if (ev.kind === 'file' && ev.path !== undefined) bump(paths, ev.path)
@@ -228,6 +266,9 @@ export class TrajectoryService {
       topCommands: topEntries(commands, 10).map(([command, count]) => ({ command, count })),
       errors: topEntries(errors, 10).map(([code, count]) => ({ code, count })),
       topPaths: topEntries(paths, 10).map(([path, count]) => ({ path, count })),
+      firstAt,
+      lastAt,
+      hourly,
     }
   }
 }

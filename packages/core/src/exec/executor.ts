@@ -12,6 +12,29 @@ export interface CommandResult {
   lines: TranscriptLine[]
   errorCode?: string
   timedOut: boolean
+  cancelled?: boolean
+}
+
+export type CommandTaskStatus = 'queued' | 'running' | 'ok' | 'timeout' | 'cancelled'
+
+export interface CommandTaskSnapshot {
+  cmdId: string
+  sessionId: string
+  command: string
+  origin: Origin
+  actor?: Actor
+  status: CommandTaskStatus
+  startedAt: number
+  elapsedMs: number
+  lineCount: number
+  lastLine?: string
+  output: string
+  errorCode?: string
+}
+
+export interface StartCommandHandle {
+  cmdId: string
+  done: Promise<CommandResult>
 }
 
 export interface ExecutorIo {
@@ -27,24 +50,34 @@ export interface CommandExecutorOptions {
   defaultTimeoutMs?: number
   /** 超时后等待设备吐出剩余输出的上限；超时仍未等到提示符就强制放行队列。 */
   drainTimeoutMs?: number
+  /** 长命令进度事件周期（毫秒）；0 关闭周期心跳。 */
+  progressIntervalMs?: number
   /** 会话 id：写进事件流，保证 traceId/sessionId 可关联（spec §12.1）。 */
   sessionId?: string
   now?: () => number
 }
 
-interface Pending {
+interface Task {
   cmdId: string
   command: string
   origin: Origin
   actor?: Actor
-  startedAt: number
+  status: CommandTaskStatus
+  createdAt: number
+  startedAt?: number
+  endedAt?: number
+  timeoutMs?: number
   lines: TranscriptLine[]
   errorCode?: string
+  output?: string
+  timer?: ReturnType<typeof setTimeout>
+  progressTimer?: ReturnType<typeof setInterval>
   resolve: (r: CommandResult) => void
-  timer: ReturnType<typeof setTimeout>
+  done: Promise<CommandResult>
 }
 
 const ERROR_CODE = /%Error\s+(\d{6})/
+const TASK_HISTORY_LIMIT = 50
 
 /**
  * 设备写入的唯一出口（spec §7 / §12.2）。
@@ -62,15 +95,18 @@ export class CommandExecutor {
   private profile: DeviceProfile
   private readonly defaultTimeoutMs: number
   private readonly drainTimeoutMs: number
+  private readonly progressIntervalMs: number
   private readonly sessionId: string
   private drainTimer: ReturnType<typeof setTimeout> | undefined
   /** 用户在终端里敲的命令（原始按键已由界面直接发出，这里只做审计与归属）。 */
   private inputCmd: { cmdId: string; command: string } | undefined
   private readonly now: () => number
-  private pending: Pending | undefined
+  private pending: Task | undefined
   /** 上一条命令超时后：设备仍在吐它的输出，必须先排水到下一个提示符再放行队列。 */
   private draining = false
-  private readonly queue: Array<() => void> = []
+  private readonly queue: Task[] = []
+  private readonly tasks = new Map<string, Task>()
+  private readonly finishedOrder: string[] = []
   private readonly unsolicited = new Set<(line: TranscriptLine) => void>()
   private readonly offLine: () => void
 
@@ -81,6 +117,7 @@ export class CommandExecutor {
     this.profile = o.profile
     this.defaultTimeoutMs = o.defaultTimeoutMs ?? 30_000
     this.drainTimeoutMs = o.drainTimeoutMs ?? 30_000
+    this.progressIntervalMs = o.progressIntervalMs ?? 1000
     this.sessionId = o.sessionId ?? ''
     this.now = o.now ?? Date.now
     this.offLine = this.io.onLine((line) => this.onLine(line))
@@ -142,23 +179,21 @@ export class CommandExecutor {
   dispose(): void {
     this.offLine()
     if (this.drainTimer !== undefined) clearTimeout(this.drainTimer)
-    // 队列里是"启动器"闭包：调用它等于把命令发出去。dispose 时只能丢弃，
-    // 并且必须把在途 Promise settle 掉，否则 IPC 调用方会永久挂起。
-    this.queue.length = 0
-    const pending = this.pending
+    // 在途与排队命令都必须 settle，否则 IPC/MCP 调用方会永久挂起。
+    const active = this.pending
     this.pending = undefined
-    if (pending !== undefined) {
-      clearTimeout(pending.timer)
-      pending.resolve({
-        cmdId: pending.cmdId,
-        command: pending.command,
-        startedAt: pending.startedAt,
-        endedAt: this.now(),
-        lines: pending.lines,
-        timedOut: true,
-        ...(pending.errorCode === undefined ? {} : { errorCode: pending.errorCode }),
-      })
-      this.bus.emit({ type: 'transport.error', traceId: pending.cmdId, sessionId: this.sessionId, code: 'E_DISPOSED', message: '会话已关闭' })
+    if (active !== undefined) {
+      this.clearTaskTimers(active)
+      const endedAt = this.now()
+      this.settleTask(active, { timedOut: true, endedAt })
+      this.bus.emit({ type: 'transport.error', traceId: active.cmdId, sessionId: this.sessionId, code: 'E_DISPOSED', message: '会话已关闭' })
+    }
+    while (this.queue.length > 0) {
+      const queued = this.queue.shift()
+      if (queued === undefined) break
+      const endedAt = this.now()
+      this.settleTask(queued, { timedOut: true, endedAt })
+      this.bus.emit({ type: 'transport.error', traceId: queued.cmdId, sessionId: this.sessionId, code: 'E_DISPOSED', message: '会话已关闭' })
     }
   }
 
@@ -169,38 +204,120 @@ export class CommandExecutor {
     }
   }
 
-  send(command: string, opts: { origin: Origin; timeoutMs?: number; actor?: Actor }): Promise<CommandResult> {
-    return new Promise<CommandResult>((resolve) => {
-      const run = (): void => {
-        const cmdId = randomUUID()
-        const startedAt = this.now()
-        const timeoutMs = opts.timeoutMs ?? this.defaultTimeoutMs
-
-        const timer = setTimeout(() => this.finish({ timedOut: true }), timeoutMs)
-        this.pending = { cmdId, command, origin: opts.origin, startedAt, lines: [], resolve, timer, ...(opts.actor === undefined ? {} : { actor: opts.actor }) }
-
-        this.bus.emit({
-          type: 'command.sent',
-          traceId: cmdId,
-          sessionId: this.sessionId,
-          cmdId,
-          command,
-          origin: opts.origin,
-          ...(opts.actor === undefined ? {} : { actor: opts.actor }),
-          t: startedAt,
-        })
-        this.metrics.inc('command.count')
-        this.io.write(`${command}\r\n`)
-      }
-
-      if (this.pending === undefined) run()
-      else this.queue.push(run)
+  start(command: string, opts: { origin: Origin; timeoutMs?: number; actor?: Actor }): StartCommandHandle {
+    const cmdId = randomUUID()
+    let resolve!: (r: CommandResult) => void
+    const done = new Promise<CommandResult>((res) => {
+      resolve = res
     })
+    const task: Task = {
+      cmdId,
+      command,
+      origin: opts.origin,
+      status: 'queued',
+      createdAt: this.now(),
+      lines: [],
+      resolve,
+      done,
+      ...(opts.actor === undefined ? {} : { actor: opts.actor }),
+      ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+    }
+    this.tasks.set(cmdId, task)
+    if (this.pending === undefined && !this.draining) this.begin(task)
+    else this.queue.push(task)
+    return { cmdId, done }
+  }
+
+  send(command: string, opts: { origin: Origin; timeoutMs?: number; actor?: Actor }): Promise<CommandResult> {
+    return this.start(command, opts).done
   }
 
   sendRaw(data: string, origin: Origin): void {
     this.metrics.inc(`command.raw.${origin}`)
     this.io.write(data)
+  }
+
+  snapshot(cmdId: string): CommandTaskSnapshot | undefined {
+    const task = this.tasks.get(cmdId)
+    if (task === undefined) return undefined
+    return this.snapshotOf(task)
+  }
+
+  async wait(cmdId: string, timeoutMs = 20_000): Promise<CommandTaskSnapshot | undefined> {
+    const task = this.tasks.get(cmdId)
+    if (task === undefined) return undefined
+    if (timeoutMs <= 0 || (task.status !== 'queued' && task.status !== 'running')) return this.snapshotOf(task)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      task.done.then(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+    if (timer !== undefined) clearTimeout(timer)
+    return this.snapshotOf(task)
+  }
+
+  cancel(cmdId: string): boolean {
+    const task = this.tasks.get(cmdId)
+    if (task === undefined) return false
+    if (task.status === 'queued') {
+      const idx = this.queue.indexOf(task)
+      if (idx < 0) return false
+      this.queue.splice(idx, 1)
+      const now = this.now()
+      this.settleTask(task, { timedOut: false, cancelled: true, endedAt: now, emitDone: true })
+      return true
+    }
+    if (task.status !== 'running' || this.pending !== task) return false
+    this.io.write('\x03')
+    this.finish({ timedOut: false, cancelled: true })
+    return true
+  }
+
+  private begin(task: Task): void {
+    const startedAt = this.now()
+    task.startedAt = startedAt
+    task.status = 'running'
+    this.pending = task
+    const timeoutMs = task.timeoutMs ?? this.defaultTimeoutMs
+    if (timeoutMs > 0) {
+      task.timer = setTimeout(() => this.finish({ timedOut: true }), timeoutMs)
+    }
+    if (this.progressIntervalMs > 0) {
+      task.progressTimer = setInterval(() => this.emitProgress(task), this.progressIntervalMs)
+    }
+    this.bus.emit({
+      type: 'command.sent',
+      traceId: task.cmdId,
+      sessionId: this.sessionId,
+      cmdId: task.cmdId,
+      command: task.command,
+      origin: task.origin,
+      ...(task.actor === undefined ? {} : { actor: task.actor }),
+      t: startedAt,
+    })
+    this.metrics.inc('command.count')
+    this.io.write(`${task.command}\r\n`)
+  }
+
+  private emitProgress(task: Task): void {
+    if (this.pending !== task || task.startedAt === undefined) return
+    const now = this.now()
+    const last = task.lines.length > 0 ? task.lines[task.lines.length - 1]?.text : undefined
+    this.bus.emit({
+      type: 'command.progress',
+      traceId: task.cmdId,
+      sessionId: this.sessionId,
+      cmdId: task.cmdId,
+      command: task.command,
+      origin: task.origin,
+      ...(task.actor === undefined ? {} : { actor: task.actor }),
+      elapsedMs: Math.max(0, now - task.startedAt),
+      lineCount: task.lines.length,
+      ...(last === undefined ? {} : { lastLine: last.slice(-200) }),
+      t: now,
+    })
   }
 
   private onLine(line: TranscriptLine): void {
@@ -210,8 +327,7 @@ export class CommandExecutor {
       if (line.kind === 'prompt' || matchesPrompt(line.text, this.profile)) {
         this.draining = false
         if (this.drainTimer !== undefined) clearTimeout(this.drainTimer)
-        const next = this.queue.shift()
-        next?.()
+        this.startNext()
       }
       return
     }
@@ -241,55 +357,128 @@ export class CommandExecutor {
     if (isPrompt) this.finish({ timedOut: false })
   }
 
-  private finish(o: { timedOut: boolean }): void {
+  private finish(o: { timedOut: boolean; cancelled?: boolean }): void {
     const pending = this.pending
     if (pending === undefined) return
     this.pending = undefined
-    clearTimeout(pending.timer)
-
     const endedAt = this.now()
-    const ms = endedAt - pending.startedAt
-    this.metrics.observe('command.ms', ms)
-    this.bus.emit({
-      type: 'command.done',
-      traceId: pending.cmdId,
-      cmdId: pending.cmdId,
-      ms,
-      timedOut: o.timedOut,
-      ...(pending.errorCode === undefined ? {} : { errorCode: pending.errorCode }),
-    })
-    if (o.timedOut) {
-      this.bus.emit({
-        type: 'transport.error',
-        traceId: pending.cmdId,
-        sessionId: this.sessionId,
-        code: 'E_TIMEOUT',
-        message: `命令超时：${pending.command}`,
-      })
-    }
+    const cancelled = o.cancelled === true
+    this.settleTask(pending, { timedOut: o.timedOut, cancelled, endedAt, emitDone: true })
 
-    const result: CommandResult = {
-      cmdId: pending.cmdId,
-      command: pending.command,
-      startedAt: pending.startedAt,
-      endedAt,
-      lines: pending.lines,
-      timedOut: o.timedOut,
-      ...(pending.errorCode === undefined ? {} : { errorCode: pending.errorCode }),
-    }
-    pending.resolve(result)
-    if (o.timedOut) {
-      // 超时不代表设备停了：等它把剩余输出吐完（出现提示符）再放行下一条
+    if (o.timedOut || cancelled) {
+      // 超时/取消不代表设备停了：等它把剩余输出吐完（出现提示符）再放行下一条
       this.draining = true
       if (this.drainTimer !== undefined) clearTimeout(this.drainTimer)
       this.drainTimer = setTimeout(() => {
         this.draining = false
-        const next = this.queue.shift()
-        next?.()
+        this.startNext()
       }, this.drainTimeoutMs)
       return
     }
+    this.startNext()
+  }
+
+  private settleTask(
+    task: Task,
+    o: { timedOut: boolean; cancelled?: boolean; endedAt: number; emitDone?: boolean },
+  ): void {
+    this.clearTaskTimers(task)
+    const endedAt = o.endedAt
+    const startedAt = task.startedAt ?? endedAt
+    const ms = Math.max(0, endedAt - startedAt)
+    const cancelled = o.cancelled === true
+    task.status = cancelled ? 'cancelled' : o.timedOut ? 'timeout' : 'ok'
+    task.endedAt = endedAt
+    task.output = task.lines.map((l) => l.text).join('\n')
+
+    if (o.emitDone === true) {
+      this.metrics.observe('command.ms', ms)
+      const last = task.lines.length > 0 ? task.lines[task.lines.length - 1]?.text : undefined
+      this.bus.emit({
+        type: 'command.done',
+        traceId: task.cmdId,
+        cmdId: task.cmdId,
+        ms,
+        timedOut: o.timedOut,
+        ...(cancelled ? { cancelled: true } : {}),
+        ...(task.errorCode === undefined ? {} : { errorCode: task.errorCode }),
+        sessionId: this.sessionId,
+        command: task.command,
+        origin: task.origin,
+        ...(task.actor === undefined ? {} : { actor: task.actor }),
+        lineCount: task.lines.length,
+        ...(last === undefined ? {} : { lastLine: last.slice(-200) }),
+      })
+    }
+    if (o.timedOut) {
+      this.bus.emit({
+        type: 'transport.error',
+        traceId: task.cmdId,
+        sessionId: this.sessionId,
+        code: 'E_TIMEOUT',
+        message: `命令超时：${task.command}`,
+      })
+    }
+
+    const result: CommandResult = {
+      cmdId: task.cmdId,
+      command: task.command,
+      startedAt,
+      endedAt,
+      lines: task.lines,
+      timedOut: o.timedOut,
+      ...(cancelled ? { cancelled: true } : {}),
+      ...(task.errorCode === undefined ? {} : { errorCode: task.errorCode }),
+    }
+    if (o.emitDone !== true) {
+      this.metrics.observe('command.ms', ms)
+    }
+    task.resolve(result)
+
+    this.finishedOrder.push(task.cmdId)
+    while (this.finishedOrder.length > TASK_HISTORY_LIMIT) {
+      const old = this.finishedOrder.shift()
+      if (old === undefined) break
+      const record = this.tasks.get(old)
+      if (record !== undefined && record.status !== 'queued' && record.status !== 'running') this.tasks.delete(old)
+    }
+  }
+
+  private clearTaskTimers(task: Task): void {
+    if (task.timer !== undefined) {
+      clearTimeout(task.timer)
+      delete task.timer
+    }
+    if (task.progressTimer !== undefined) {
+      clearInterval(task.progressTimer)
+      delete task.progressTimer
+    }
+  }
+
+  private startNext(): void {
+    if (this.pending !== undefined || this.draining) return
     const next = this.queue.shift()
-    next?.()
+    if (next !== undefined) this.begin(next)
+  }
+
+  private snapshotOf(task: Task): CommandTaskSnapshot {
+    const now = this.now()
+    const startedAt = task.startedAt ?? 0
+    const elapsedMs = task.startedAt === undefined ? 0 : Math.max(0, (task.endedAt ?? now) - task.startedAt)
+    const last = task.lines.length > 0 ? task.lines[task.lines.length - 1]?.text : undefined
+    return {
+      cmdId: task.cmdId,
+      sessionId: this.sessionId,
+      command: task.command,
+      origin: task.origin,
+      ...(task.actor === undefined ? {} : { actor: task.actor }),
+      status: task.status,
+      startedAt,
+      elapsedMs,
+      lineCount: task.lines.length,
+      ...(last === undefined ? {} : { lastLine: last.slice(-200) }),
+      output: task.output ?? task.lines.map((l) => l.text).join('\n'),
+      ...(task.errorCode === undefined ? {} : { errorCode: task.errorCode }),
+    }
   }
 }

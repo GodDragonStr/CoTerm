@@ -5,10 +5,37 @@ import type { Actor, Protocol, TransportState } from '../transcript/types.js'
 export type Origin = 'user' | 'automation' | 'agent'
 
 export type CotermEvent =
-  | { type: 'session.started'; traceId: string; sessionId: string; deviceId: string; protocol: Protocol; t: number }
+  | { type: 'session.started'; traceId: string; sessionId: string; deviceId: string; protocol: Protocol; host?: string; port?: number; user?: string; t: number }
   | { type: 'session.line'; traceId: string; sessionId: string; n: number; t: number; kind: string }
   | { type: 'command.sent'; traceId: string; sessionId: string; cmdId: string; command: string; origin: Origin; actor?: Actor; t: number }
-  | { type: 'command.done'; traceId: string; cmdId: string; ms: number; errorCode?: string; timedOut: boolean }
+  | {
+      type: 'command.progress'
+      traceId: string
+      sessionId: string
+      cmdId: string
+      command: string
+      origin: Origin
+      actor?: Actor
+      elapsedMs: number
+      lineCount: number
+      lastLine?: string
+      t: number
+    }
+  | {
+      type: 'command.done'
+      traceId: string
+      cmdId: string
+      ms: number
+      errorCode?: string
+      timedOut: boolean
+      cancelled?: boolean
+      sessionId?: string
+      command?: string
+      origin?: Origin
+      actor?: Actor
+      lineCount?: number
+      lastLine?: string
+    }
   | { type: 'command.pending_approval'; traceId: string; sessionId: string; approvalId: string; command: string; actor: Actor; reason: string; expiresAt: number; t: number }
   | { type: 'command.approved'; traceId: string; sessionId: string; approvalId: string; command: string; actor: Actor; t: number }
   | { type: 'command.rejected'; traceId: string; sessionId: string; approvalId: string; command: string; actor: Actor; reason: string; t: number }

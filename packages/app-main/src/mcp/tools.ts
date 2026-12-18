@@ -1,10 +1,49 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import type { AgentBridge } from './bridge.js'
+import type { AgentBridge, AgentSessionInfo } from './bridge.js'
 import type { EventLog } from './events.js'
 import type { TrajectoryService } from '../trajectory.js'
 import type { ActivitySourcesService } from '../activity-sources.js'
 import type { ActivityOptions } from '../activity.js'
+import type { Actor } from '@coterm/core/transcript/types'
+import { windowIdOf } from '../ipc/contract.js'
+import { resolveIntent } from './intent.js'
+
+const intentSchema = z
+  .string()
+  .optional()
+  .describe('可选：本次操作意图（简短精炼，建议 ≤20 字；超长自动截断；省略时按操作生成）')
+const agentNameSchema = z.string().optional().describe('可选：Agent 名称，透传到 AI 活动与轨迹')
+
+function actorOf(args: { agentName?: string; intent?: string }, fallbackIntent: string): Actor {
+  return {
+    kind: 'ai',
+    ...(args.agentName === undefined ? {} : { name: args.agentName }),
+    intent: resolveIntent(args.intent, fallbackIntent),
+  }
+}
+
+/** 单次 MCP 调用批量操作的上限：兼顾“打开/操作尽量多”与主进程连接、渲染层 xterm 内存保护。 */
+const MAX_BATCH_TARGETS = 200
+const MAX_OPEN_TARGETS = 200
+const DEFAULT_BATCH_CONCURRENCY = 8
+const MAX_BATCH_CONCURRENCY = 32
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length)
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const index = cursor
+      cursor += 1
+      if (index >= items.length) return
+      out[index] = await fn(items[index]!, index)
+    }
+  }
+  const workers = Math.max(1, Math.min(limit, items.length))
+  await Promise.all(Array.from({ length: workers }, () => worker()))
+  return out
+}
 
 function ok(value: unknown): { content: Array<{ type: 'text'; text: string }> } {
   return { content: [{ type: 'text', text: JSON.stringify(value) }] }
@@ -26,9 +65,163 @@ export function buildMcpServer(
 ): McpServer {
   const server = new McpServer({ name: 'coterm', version: '0.1.0' })
 
+  const findSessionByWindowId = (sessions: AgentSessionInfo[], windowId: string): AgentSessionInfo | undefined =>
+    sessions.find((s) => s.windowId === windowId || s.sessionId === windowId || windowIdOf(s.sessionId) === windowId)
+
+  const resolveSessionTarget = async (
+    sessionId?: string,
+    windowId?: string,
+    knownSessions?: AgentSessionInfo[],
+  ): Promise<string> => {
+    const sid = sessionId?.trim() ?? ''
+    const wid = windowId?.trim() ?? ''
+    if (sid === '' && wid === '') throw new Error('sessionId 或 windowId 至少提供一个')
+    if (sid !== '') {
+      if (wid !== '' && wid !== sid && wid !== windowIdOf(sid)) throw new Error(`sessionId 与 windowId 不匹配：${sid} / ${wid}`)
+      return sid
+    }
+    const sessions = knownSessions ?? (await bridge.listSessions())
+    const found = findSessionByWindowId(sessions, wid)
+    if (found === undefined) throw new Error(`窗口不存在或已断开：${wid}`)
+    return found.sessionId
+  }
+
+  const listSessionInfos = async (): Promise<AgentSessionInfo[]> => {
+    try {
+      return await bridge.listSessions()
+    } catch {
+      return []
+    }
+  }
+
+  type BatchTargetInput = {
+    sessionId?: string
+    windowId?: string
+    command?: string
+    timeoutMs?: number
+    cmdId?: string
+    intent?: string
+  }
+
+  const normalizeBatchTargets = (
+    args: { targets?: BatchTargetInput[]; sessionIds?: string[]; windowIds?: string[]; cmdId?: string; intent?: string },
+    defaultCommand: string | undefined,
+    defaultTimeoutMs: number | undefined,
+    requireCommand: boolean,
+    requireCmdId: boolean,
+    defaultCmdId?: string,
+    fallbackIntent?: string,
+  ): { items: BatchTargetInput[] } | { error: string } => {
+    const itemIntent = (raw: string | undefined): { intent?: string } =>
+      fallbackIntent === undefined ? {} : { intent: resolveIntent(raw ?? args.intent, fallbackIntent) }
+    const items: BatchTargetInput[] = []
+    for (const t of args.targets ?? []) {
+      items.push({
+        ...t,
+        ...(t.command === undefined && defaultCommand !== undefined ? { command: defaultCommand } : {}),
+        ...(t.timeoutMs === undefined && defaultTimeoutMs !== undefined ? { timeoutMs: defaultTimeoutMs } : {}),
+        ...(t.cmdId === undefined && defaultCmdId !== undefined ? { cmdId: defaultCmdId } : {}),
+        ...itemIntent(t.intent),
+      })
+    }
+    for (const sid of args.sessionIds ?? []) {
+      items.push({
+        sessionId: sid,
+        ...(defaultCommand !== undefined ? { command: defaultCommand } : {}),
+        ...(defaultTimeoutMs !== undefined ? { timeoutMs: defaultTimeoutMs } : {}),
+        ...(defaultCmdId !== undefined ? { cmdId: defaultCmdId } : {}),
+        ...itemIntent(undefined),
+      })
+    }
+    for (const wid of args.windowIds ?? []) {
+      items.push({
+        windowId: wid,
+        ...(defaultCommand !== undefined ? { command: defaultCommand } : {}),
+        ...(defaultTimeoutMs !== undefined ? { timeoutMs: defaultTimeoutMs } : {}),
+        ...(defaultCmdId !== undefined ? { cmdId: defaultCmdId } : {}),
+        ...itemIntent(undefined),
+      })
+    }
+    if (items.length === 0) return { error: 'targets / sessionIds / windowIds 至少提供一种批量目标' }
+    if (items.length > MAX_BATCH_TARGETS) {
+      return { error: `单次最多 ${MAX_BATCH_TARGETS} 个目标（收到 ${items.length} 个），请分批调用` }
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!
+      if ((item.sessionId?.trim() ?? '') === '' && (item.windowId?.trim() ?? '') === '') {
+        return { error: `第 ${i + 1} 个目标缺少 sessionId 或 windowId` }
+      }
+      if (requireCommand && (item.command === undefined || item.command.trim() === '')) {
+        return { error: `第 ${i + 1} 个目标缺少 command` }
+      }
+      if (requireCmdId && (item.cmdId === undefined || item.cmdId.trim() === '')) {
+        return { error: `第 ${i + 1} 个目标缺少 cmdId` }
+      }
+    }
+    return { items }
+  }
+
+  const runBatch = async (
+    items: BatchTargetInput[],
+    concurrency: number | undefined,
+    run: (sessionId: string, item: BatchTargetInput, info: AgentSessionInfo | undefined) => Promise<unknown>,
+  ): Promise<unknown> => {
+    let sessionsPromise: Promise<AgentSessionInfo[]> | undefined
+    const sessionsOnce = (): Promise<AgentSessionInfo[]> => (sessionsPromise ??= listSessionInfos())
+    const limit = Math.max(1, Math.min(concurrency ?? DEFAULT_BATCH_CONCURRENCY, MAX_BATCH_CONCURRENCY))
+    const results = await mapLimit(items, limit, async (item, index) => {
+      const base = {
+        index,
+        ...(item.sessionId === undefined || item.sessionId === '' ? {} : { sessionId: item.sessionId }),
+        ...(item.windowId === undefined || item.windowId === '' ? {} : { windowId: item.windowId }),
+        ...(item.command === undefined ? {} : { command: item.command }),
+        ...(item.cmdId === undefined ? {} : { cmdId: item.cmdId }),
+        ...(item.timeoutMs === undefined ? {} : { timeoutMs: item.timeoutMs }),
+        ...(item.intent === undefined ? {} : { intent: item.intent }),
+      }
+      try {
+        const sessions = await sessionsOnce()
+        const sid = await resolveSessionTarget(item.sessionId, item.windowId, sessions)
+        const info = sessions.find((s) => s.sessionId === sid)
+        return {
+          ...base,
+          sessionId: sid,
+          windowId: info?.windowId ?? windowIdOf(sid),
+          ...(info?.title === undefined || info.title === '' ? {} : { windowTitle: info.title }),
+          ok: true,
+          result: await run(sid, item, info),
+        }
+      } catch (err) {
+        return { ...base, ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+    const succeeded = results.filter((r) => r.ok).length
+    return { total: results.length, ok: succeeded, failed: results.length - succeeded, results }
+  }
+
+  const batchTargetSchema = z.object({
+    sessionId: z.string().optional(),
+    windowId: z.string().optional(),
+    command: z.string().optional(),
+    timeoutMs: z.number().int().optional(),
+    cmdId: z.string().optional(),
+  })
+  const batchInputSchema = {
+    targets: z.array(batchTargetSchema).max(MAX_BATCH_TARGETS).optional(),
+    sessionIds: z.array(z.string()).max(MAX_BATCH_TARGETS).optional(),
+    windowIds: z.array(z.string()).max(MAX_BATCH_TARGETS).optional(),
+    cmdId: z.string().optional(),
+    concurrency: z.number().int().min(1).max(MAX_BATCH_CONCURRENCY).optional(),
+  }
+  const batchCommandInputSchema = {
+    ...batchInputSchema,
+    targets: z.array(batchTargetSchema.extend({ intent: intentSchema })).max(MAX_BATCH_TARGETS).optional(),
+    intent: intentSchema,
+  }
+
   server.registerTool(
     'coterm_list_sessions',
-    { description: '列出 CoTerm 当前活动的终端会话' },
+    { description: '列出 CoTerm 当前活动的终端窗口：sessionId / windowId / title / protocol / host / port / user（同名窗口可用 windowId 区分）' },
     async () => ok(await bridge.listSessions()),
   )
 
@@ -46,12 +239,15 @@ export function buildMcpServer(
         name: z.string().optional(),
         deviceId: z.string().optional(),
         continuedFrom: z.string().optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
       },
     },
     async (args) => {
       if ((args.name === undefined || args.name === '') && (args.deviceId === undefined || args.deviceId === '')) {
         return fail('name 或 deviceId 至少提供一个')
       }
+      const actor = actorOf(args, '打开会话')
       try {
         return ok(
           await bridge.openSession(
@@ -59,7 +255,7 @@ export function buildMcpServer(
               ...(args.name === undefined || args.name === '' ? {} : { name: args.name }),
               ...(args.deviceId === undefined || args.deviceId === '' ? {} : { id: args.deviceId }),
             },
-            { kind: 'ai' },
+            actor,
             args.continuedFrom,
           ),
         )
@@ -72,33 +268,38 @@ export function buildMcpServer(
   server.registerTool(
     'coterm_open_sessions',
     {
-      description: '一次并行打开多个已保存会话（names 或 deviceIds），秒级批量打开并在 CoTerm 窗口显示全部实时终端',
+      description: `一次并行打开多个已保存会话（names 或 deviceIds，单次最多 ${MAX_OPEN_TARGETS} 个），按并发度分批连接并在 CoTerm 窗口显示实时终端；返回每个目标的结果与 windowId`,
       inputSchema: {
-        names: z.array(z.string()).max(20).optional(),
-        deviceIds: z.array(z.string()).max(20).optional(),
+        names: z.array(z.string()).max(MAX_OPEN_TARGETS).optional(),
+        deviceIds: z.array(z.string()).max(MAX_OPEN_TARGETS).optional(),
+        concurrency: z.number().int().min(1).max(MAX_BATCH_CONCURRENCY).optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
       },
     },
     async (args) => {
       const names = args.names ?? []
       const ids = args.deviceIds ?? []
       if (names.length === 0 && ids.length === 0) return fail('names 或 deviceIds 至少提供一个')
+      if (names.length + ids.length > MAX_OPEN_TARGETS) {
+        return fail(`单次最多打开 ${MAX_OPEN_TARGETS} 个会话（收到 ${names.length + ids.length} 个），请分批调用`)
+      }
+      const actor = actorOf(args, '批量打开会话')
       const targets: Array<{ name?: string; id?: string }> = [
         ...names.map((name) => ({ name })),
         ...ids.map((id) => ({ id })),
       ]
-      const results = await Promise.all(
-        targets.map(async (target) => {
-          try {
-            return { ok: true, ...(await bridge.openSession(target, { kind: 'ai' })) }
-          } catch (err) {
-            return {
-              ok: false,
-              target: target.name ?? target.id ?? '',
-              error: err instanceof Error ? err.message : String(err),
-            }
+      const results = await mapLimit(targets, args.concurrency ?? DEFAULT_BATCH_CONCURRENCY, async (target) => {
+        try {
+          return { ok: true, target: target.name ?? target.id ?? '', ...(await bridge.openSession(target, actor)) }
+        } catch (err) {
+          return {
+            ok: false,
+            target: target.name ?? target.id ?? '',
+            error: err instanceof Error ? err.message : String(err),
           }
-        }),
-      )
+        }
+      })
       return ok(results)
     },
   )
@@ -119,6 +320,8 @@ export function buildMcpServer(
         trustHostKey: z.boolean().optional(),
         allowLegacyAlgorithms: z.boolean().optional(),
         charset: z.enum(['utf-8', 'gbk', 'big5']).optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
       },
     },
     async (args) => {
@@ -139,7 +342,7 @@ export function buildMcpServer(
         ...(args.charset === undefined ? {} : { charset: args.charset }),
       }
       try {
-        return ok(await bridge.connect(req, { kind: 'ai' }))
+        return ok(await bridge.connect(req, actorOf(args, '连接终端')))
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err))
       }
@@ -149,18 +352,91 @@ export function buildMcpServer(
   server.registerTool(
     'coterm_send_command',
     {
-      description: '向会话下发命令并等待提示符；危险命令会挂起为 pending_approval',
+      description: '向指定终端窗口下发命令并等待提示符；可用 sessionId 或 windowId 指定（同名窗口建议用 coterm_list_sessions 查到的 windowId）；危险命令会挂起为 pending_approval',
       inputSchema: {
-        sessionId: z.string(),
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
         command: z.string(),
         timeoutMs: z.number().int().optional(),
-        agentName: z.string().optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
       },
     },
     async (args) => {
-      const actor = { kind: 'ai' as const, ...(args.agentName === undefined ? {} : { name: args.agentName }) }
+      const actor = actorOf(args, '执行终端命令')
       try {
-        return ok(await bridge.sendCommand(args.sessionId, args.command, actor, args.timeoutMs))
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        return ok(await bridge.sendCommand(target, args.command, actor, args.timeoutMs))
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  server.registerTool(
+    'coterm_start_command',
+    {
+      description: '异步下发命令并立即返回 cmdId（适合长耗时任务）；支持 sessionId 或 windowId；危险命令仍挂起为 pending_approval；timeoutMs=0 表示不限时',
+      inputSchema: {
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
+        command: z.string(),
+        timeoutMs: z.number().int().optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
+      },
+    },
+    async (args) => {
+      const actor = actorOf(args, '后台执行终端命令')
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        return ok(await bridge.startCommand(target, args.command, actor, args.timeoutMs))
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  server.registerTool(
+    'coterm_wait_command',
+    {
+      description: '等待异步命令完成或返回当前进度快照（status/elapsedMs/lineCount/lastLine/output）；支持 sessionId 或 windowId；未完成返回 running 可继续轮询，timeoutMs=0 立即取快照',
+      inputSchema: {
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
+        cmdId: z.string(),
+        timeoutMs: z.number().int().optional(),
+      },
+    },
+    async (args) => {
+      const timeoutMs = args.timeoutMs === undefined ? 15_000 : Math.min(30_000, Math.max(0, args.timeoutMs))
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        const snapshot = await bridge.waitCommand(target, args.cmdId, timeoutMs)
+        if (snapshot === undefined) return fail(`未找到命令：${args.cmdId}`)
+        return ok(snapshot)
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  server.registerTool(
+    'coterm_cancel_command',
+    {
+      description: '取消运行中/排队中的命令（运行中发送 Ctrl+C 中断，排队中直接移除）；支持 sessionId 或 windowId',
+      inputSchema: {
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
+        cmdId: z.string(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
+      },
+    },
+    async (args) => {
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        return ok({ ok: await bridge.cancelCommand(target, args.cmdId, actorOf(args, '取消终端命令')) })
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err))
       }
@@ -170,10 +446,17 @@ export function buildMcpServer(
   server.registerTool(
     'coterm_read_lines',
     {
-      description: '按行号增量读取会话输出（只返回 n > sinceN 的行）',
-      inputSchema: { sessionId: z.string(), sinceN: z.number().int().optional() },
+      description: '按行号增量读取会话输出（只返回 n > sinceN 的行）；支持 sessionId 或 windowId',
+      inputSchema: { sessionId: z.string().optional(), windowId: z.string().optional(), sinceN: z.number().int().optional() },
     },
-    async (args) => ok(await bridge.readLines(args.sessionId, args.sinceN)),
+    async (args) => {
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        return ok(await bridge.readLines(target, args.sinceN))
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    },
   )
 
   server.registerTool(
@@ -195,24 +478,144 @@ export function buildMcpServer(
   server.registerTool(
     'coterm_resize',
     {
-      description: '调整终端行列数',
-      inputSchema: { sessionId: z.string(), cols: z.number().int(), rows: z.number().int() },
+      description: '调整终端行列数；支持 sessionId 或 windowId',
+      inputSchema: {
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
+        cols: z.number().int(),
+        rows: z.number().int(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
+      },
     },
     async (args) => {
-      await bridge.resize(args.sessionId, args.cols, args.rows)
-      return ok({ ok: true })
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        await bridge.resize(target, args.cols, args.rows, actorOf(args, '调整终端窗口'))
+        return ok({ ok: true })
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
     },
   )
 
   server.registerTool(
     'coterm_disconnect',
     {
-      description: '断开一个会话',
-      inputSchema: { sessionId: z.string() },
+      description: '断开一个会话；支持 sessionId 或 windowId',
+      inputSchema: {
+        sessionId: z.string().optional(),
+        windowId: z.string().optional(),
+        agentName: agentNameSchema,
+        intent: intentSchema,
+      },
     },
     async (args) => {
-      await bridge.disconnect(args.sessionId)
-      return ok({ ok: true })
+      try {
+        const target = await resolveSessionTarget(args.sessionId, args.windowId)
+        await bridge.disconnect(target, actorOf(args, '断开终端会话'))
+        return ok({ ok: true })
+      } catch (err) {
+        return fail(err instanceof Error ? err.message : String(err))
+      }
+    },
+  )
+
+  server.registerTool(
+    'coterm_send_commands',
+    {
+      description: `向多个终端窗口并发下发命令并等待各自提示符（单次最多 ${MAX_BATCH_TARGETS} 个目标，并发度默认 ${DEFAULT_BATCH_CONCURRENCY}、最大 ${MAX_BATCH_CONCURRENCY}）；targets 可逐项用 sessionId/windowId 指定窗口与独立 command/timeoutMs，也可用 sessionIds/windowIds 配合顶层 command；返回每个窗口的独立结果，失败互不影响`,
+      inputSchema: {
+        ...batchCommandInputSchema,
+        command: z.string().optional(),
+        timeoutMs: z.number().int().optional(),
+        agentName: agentNameSchema,
+      },
+    },
+    async (args) => {
+      const fallback = '批量发送终端命令'
+      const norm = normalizeBatchTargets(args, args.command, args.timeoutMs, true, false, undefined, fallback)
+      if ('error' in norm) return fail(norm.error)
+      return ok(
+        await runBatch(norm.items, args.concurrency, (sid, item) =>
+          bridge.sendCommand(sid, item.command!, actorOf({ agentName: args.agentName, intent: item.intent }, fallback), item.timeoutMs),
+        ),
+      )
+    },
+  )
+
+  server.registerTool(
+    'coterm_start_commands',
+    {
+      description: `向多个终端窗口并发启动异步命令并立即返回每个窗口的 cmdId（单次最多 ${MAX_BATCH_TARGETS} 个目标，并发度默认 ${DEFAULT_BATCH_CONCURRENCY}、最大 ${MAX_BATCH_CONCURRENCY}）；危险命令挂起为 pending_approval；随后可用 coterm_wait_commands 批量等待`,
+      inputSchema: {
+        ...batchCommandInputSchema,
+        command: z.string().optional(),
+        timeoutMs: z.number().int().optional(),
+        agentName: agentNameSchema,
+      },
+    },
+    async (args) => {
+      const fallback = '批量启动终端命令'
+      const norm = normalizeBatchTargets(args, args.command, args.timeoutMs, true, false, undefined, fallback)
+      if ('error' in norm) return fail(norm.error)
+      return ok(
+        await runBatch(norm.items, args.concurrency, (sid, item) =>
+          bridge.startCommand(sid, item.command!, actorOf({ agentName: args.agentName, intent: item.intent }, fallback), item.timeoutMs),
+        ),
+      )
+    },
+  )
+
+  server.registerTool(
+    'coterm_wait_commands',
+    {
+      description: `并发等待多个窗口的异步命令完成或返回进度快照（单次最多 ${MAX_BATCH_TARGETS} 个目标，并发度默认 ${DEFAULT_BATCH_CONCURRENCY}）；targets 每项含 cmdId 与 sessionId/windowId，timeoutMs 默认 15000、0 立即取快照`,
+      inputSchema: {
+        ...batchInputSchema,
+        timeoutMs: z.number().int().optional(),
+      },
+    },
+    async (args) => {
+      const norm = normalizeBatchTargets(args, undefined, args.timeoutMs, false, true, args.cmdId)
+      if ('error' in norm) return fail(norm.error)
+      return ok(
+        await runBatch(norm.items, args.concurrency, async (sid, item) => {
+          const timeoutMs = item.timeoutMs === undefined ? 15_000 : Math.min(30_000, Math.max(0, item.timeoutMs))
+          const snapshot = await bridge.waitCommand(sid, item.cmdId!, timeoutMs)
+          if (snapshot === undefined) throw new Error(`未找到命令：${item.cmdId}`)
+          return snapshot
+        }),
+      )
+    },
+  )
+
+  server.registerTool(
+    'coterm_cancel_commands',
+    {
+      description: `并发取消多个窗口的异步命令（单次最多 ${MAX_BATCH_TARGETS} 个目标）；targets 每项含 cmdId 与 sessionId/windowId`,
+      inputSchema: {
+        ...batchInputSchema,
+        targets: z.array(batchTargetSchema.extend({ intent: intentSchema })).max(MAX_BATCH_TARGETS).optional(),
+        intent: intentSchema,
+        agentName: agentNameSchema,
+      },
+    },
+    async (args) => {
+      const fallback = '批量取消终端命令'
+      const norm = normalizeBatchTargets(args, undefined, undefined, false, true, args.cmdId, fallback)
+      if ('error' in norm) return fail(norm.error)
+      return ok(
+        await runBatch(norm.items, args.concurrency, async (sid, item) => {
+          const cancelled = await bridge.cancelCommand(
+            sid,
+            item.cmdId!,
+            actorOf({ agentName: args.agentName, intent: item.intent }, fallback),
+          )
+          if (!cancelled) throw new Error(`取消失败或命令已结束：${item.cmdId}`)
+          return { cancelled: true }
+        }),
+      )
     },
   )
 
@@ -220,9 +623,17 @@ export function buildMcpServer(
     'coterm_resolve_approval',
     {
       description: '对待审批的危险命令做批准/拒绝',
-      inputSchema: { approvalId: z.string(), decision: z.enum(['approve', 'reject']) },
+      inputSchema: {
+        approvalId: z.string(),
+        decision: z.enum(['approve', 'reject']),
+        agentName: agentNameSchema,
+        intent: intentSchema,
+      },
     },
-    async (args) => ok({ ok: bridge.resolveApproval(args.approvalId, args.decision) }),
+    async (args) => {
+      const actor = actorOf(args, args.decision === 'approve' ? '批准危险命令' : '拒绝危险命令')
+      return ok({ ok: bridge.resolveApproval(args.approvalId, args.decision, actor) })
+    },
   )
 
   server.registerTool(

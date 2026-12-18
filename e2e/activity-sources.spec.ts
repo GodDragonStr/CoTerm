@@ -81,7 +81,9 @@ test('多源工程活动图谱：Git / Dagu / PostgreSQL 泳道、图谱节点�
   try {
     const win = await app.firstWindow()
     await win.setViewportSize({ width: 1200, height: 800 })
-    await win.getByTestId('activity-toggle').click()
+    await win.getByTestId('trajectory-toggle').click()
+    await expect(win.getByTestId('trajectory-panel')).toBeVisible({ timeout: 10_000 })
+    await win.getByTestId('trajectory-view-graph').click()
     await expect(win.getByTestId('activity-view')).toBeVisible({ timeout: 10_000 })
     await expect.poll(async () => win.getByTestId('activity-sources').innerText(), { timeout: 15_000 }).toContain('Git')
     const sourcesText = await win.getByTestId('activity-sources').innerText()

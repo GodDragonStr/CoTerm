@@ -35,7 +35,7 @@ test('高亮插件在 xterm 会话中渲染（decoration）', async () => {
     await expect
       .poll(async () => win.evaluate(() => document.querySelectorAll('.xterm-decoration').length), { timeout: 10_000 })
       .toBeGreaterThan(0)
-    await expect(win.locator('[data-testid="activity-toggle"]')).toBeVisible()
+    await expect(win.locator('[data-testid="trajectory-toggle"]')).toBeVisible()
 
     // 快速刷屏：大量匹配行输出后，高亮仍持续生效（不低于一定数量）
     await win.keyboard.type('for i in $(seq 1 200); do echo "Error FAST_$i rp1 10.0.0.1 DOWN"; done\r')

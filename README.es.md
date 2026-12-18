@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | **Español** | [Русский](README.ru.md)
 
-CoTerm es un terminal de escritorio nativo para IA. Admite SSH / Telnet / consola serie / shell local / FTP / SFTP e incluye un **servidor MCP (Model Context Protocol)** integrado, para que personas y agentes de IA trabajen en la misma sesión de terminal. También ofrece grabación y reproducción de sesiones, exportación de informes, plugins de resaltado de sintaxis y un grafo de actividad de ingeniería.
+CoTerm es un terminal de escritorio nativo para IA. Admite SSH / Telnet / consola serie / shell local / FTP / SFTP e incluye un **servidor MCP (Model Context Protocol)** integrado, para que personas y agentes de IA trabajen en la misma sesión de terminal. También ofrece grabación y reproducción de sesiones, exportación de informes, plugins de resaltado de sintaxis, intenciones de operación y una vista de trayectoria / grafo de actividad.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="Terminal CoTerm con panel de actividad de IA" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="Terminal CoTerm" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="Cronología de trayectoria CoTerm" width="49%">
 </p>
 
 ## Funciones
@@ -28,8 +31,8 @@ CoTerm es un terminal de escritorio nativo para IA. Admite SSH / Telnet / consol
 - **Detección de dispositivos**: reconoce automáticamente los prompts de ZTE ZXR10 / Huawei VRP / genéricos, desactiva la paginación y gestiona el eco y los juegos de caracteres (UTF-8 / GBK / Big5).
 - **Experiencia de terminal**: pestañas y paneles divididos, renderizado con xterm.js, números de línea y marcas de tiempo, búsqueda, pantalla alternativa, reconexión, compatibilidad CJK y sustitución de glifos ausentes.
 - **Grabación y reproducción**: flujo de bytes sin procesar + transcripción estructurada en disco, reproducción de solo lectura de sesiones pasadas, exportación a informes PNG / PDF / HTML.
-- **Nativo para IA (MCP)**: servidor MCP local integrado en el proceso principal (solo `127.0.0.1`, token Bearer) con 18 herramientas `coterm_*`; las sesiones abiertas por una IA aparecen en la ventana de CoTerm y los comandos peligrosos requieren aprobación humana.
-- **Grafo de actividad de ingeniería**: agrega sesiones / comandos / archivos / aprobaciones / intenciones junto con fuentes Git, Dagu y PostgreSQL en carriles y vistas de grafo.
+- **Nativo para IA (MCP)**: servidor MCP local integrado en el proceso principal (solo `127.0.0.1`, token Bearer) con 22 herramientas `coterm_*` — apertura paralela de sesiones, comandos por lotes en hasta 200 ventanas, tareas asíncronas, etiquetas de intención y de agente, aprobación humana y pista de auditoría completa; las sesiones abiertas por una IA aparecen en directo en la ventana de CoTerm.
+- **Trayectoria y grafo de actividad**: vistas de cronología, grafo y resumen de sesiones, comandos, archivos, aprobaciones e intenciones, unificadas con fuentes Git, Dagu y PostgreSQL.
 - **Plugins y resaltado**: plugin de resaltado nativo con importación de reglas de Tabby; los plugins se ejecutan aislados en un proceso host independiente.
 
 ## Estructura del repositorio

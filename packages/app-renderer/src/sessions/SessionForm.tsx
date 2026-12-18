@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react'
-import { T, buttonBase, errorText, fieldHint, inputStyle, labelStyle, primaryButton, sectionTitle } from '../ui/theme.js'
 
 export type Protocol = 'telnet' | 'ssh' | 'serial' | 'local' | 'ftp'
 
@@ -12,7 +11,7 @@ export interface SessionFormValues {
   port: number
   user: string
   rememberPassword: boolean
-  options: { backspace: 'bs' | 'del'; sendArrows: boolean; trustHostKey: boolean; allowLegacy: boolean; charset: 'utf-8' | 'gbk' | 'big5'; privateKeyPath?: string; sftp?: boolean; sftpDir?: string; secure?: boolean }
+  options: { backspace: 'bs' | 'del'; sendArrows: boolean; trustHostKey: boolean; allowLegacy: boolean; charset: 'utf-8' | 'gbk' | 'big5'; privateKeyPath?: string; sftp?: boolean; sftpDir?: string; secure?: boolean; localShell?: string; localCwd?: string }
   /** SSH 私钥口令：仅本次连接使用，不落盘。 */
   passphrase?: string
 }
@@ -28,6 +27,39 @@ export interface SessionFormProps {
   onConnect?: (values: SessionFormValues, plainPassword: string | null) => Promise<void> | void
   onCancel?: () => void
   idPrefix: string
+}
+
+interface FieldProps {
+  label: string
+  htmlFor?: string
+  required?: boolean
+  error?: string
+  hint?: string
+  children: React.ReactNode
+}
+
+function Field({ label, htmlFor, required = false, error, hint, children }: FieldProps): JSX.Element {
+  return (
+    <div className="ct-field">
+      <div className="ct-field-label-row">
+        {htmlFor === undefined ? (
+          <span className="ct-field-label">{label}</span>
+        ) : (
+          <label htmlFor={htmlFor} className="ct-field-label">
+            {label}
+          </label>
+        )}
+        {required && (
+          <span aria-hidden="true" className="ct-field-req">
+            *
+          </span>
+        )}
+      </div>
+      {children}
+      {error !== undefined && <div className="ct-field-error">{error}</div>}
+      {hint !== undefined && <div className="ct-field-hint">{hint}</div>}
+    </div>
+  )
 }
 
 export function SessionForm({
@@ -63,6 +95,8 @@ export function SessionForm({
   const [sftp, setSftp] = useState(initial?.options?.sftp ?? true)
   const [sftpDir, setSftpDir] = useState(initial?.options?.sftpDir ?? '')
   const [secure, setSecure] = useState(initial?.options?.secure ?? false)
+  const [localShell, setLocalShell] = useState(initial?.options?.localShell ?? '')
+  const [localCwd, setLocalCwd] = useState(initial?.options?.localCwd ?? '')
   const [passphrase, setPassphrase] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [probe, setProbe] = useState<{ state: 'idle' | 'ok' | 'fail'; text: string }>({ state: 'idle', text: '' })
@@ -76,7 +110,7 @@ export function SessionForm({
 
   async function diagnose(): Promise<void> {
     if (host.trim() === '') {
-      setErrors({ ...errors, host: '先填主机地址' })
+      setErrors((current) => ({ ...current, host: '请先填写主机' }))
       return
     }
     const list = await window.coterm?.diagnose(host.trim(), Number(port))
@@ -103,8 +137,8 @@ export function SessionForm({
   const mismatch = (() => {
     if (protocol === 'serial') return ''
     const p = Number(port)
-    if (protocol === 'ssh' && [23, 31018, 2323].includes(p)) return `${p} 通常是 telnet 端口，选 ssh 可能连不上`
-    if (protocol === 'telnet' && p === 22) return '22 通常是 ssh 端口，选 telnet 可能连不上'
+    if (protocol === 'ssh' && [23, 31018, 2323].includes(p)) return `${p} 通常是 Telnet 端口，当前协议为 SSH`
+    if (protocol === 'telnet' && p === 22) return '22 通常是 SSH 端口，当前协议为 Telnet'
     return ''
   })()
 
@@ -128,6 +162,8 @@ export function SessionForm({
         sftp,
         ...(sftpDir.trim() === '' ? {} : { sftpDir: sftpDir.trim() }),
         ...(protocol === 'ftp' ? { secure } : {}),
+        ...(protocol === 'local' && localShell.trim() !== '' ? { localShell: localShell.trim() } : {}),
+        ...(protocol === 'local' && localCwd.trim() !== '' ? { localCwd: localCwd.trim() } : {}),
       },
       ...(passphrase === '' ? {} : { passphrase }),
     }
@@ -140,13 +176,13 @@ export function SessionForm({
       setWarnings([])
       return true
     }
-    if (host.trim() === '') e['host'] = protocol === 'serial' ? '串口设备路径不能为空' : '主机不能为空'
+    if (host.trim() === '') e['host'] = protocol === 'serial' ? '请填写串口设备路径' : '请填写主机地址'
     const p = Number(port)
     if (protocol === 'serial') {
-      if (!Number.isInteger(p) || p <= 0) e['port'] = '波特率必须是正整数（如 9600/115200）'
+      if (!Number.isInteger(p) || p <= 0) e['port'] = '请输入正整数，如 9600 或 115200'
     } else {
-      if (!Number.isInteger(p) || p < 1 || p > 65535) e['port'] = '端口必须是 1–65535 的整数'
-      if (user.trim() === '') e['user'] = '用户名不能为空'
+      if (!Number.isInteger(p) || p < 1 || p > 65535) e['port'] = '端口范围为 1–65535'
+      if (user.trim() === '') e['user'] = '请填写用户名'
     }
     setErrors(e)
     setWarnings(mismatch === '' ? [] : [mismatch])
@@ -171,340 +207,418 @@ export function SessionForm({
     }
   }
 
+  const showAuth = protocol === 'telnet' || protocol === 'ssh' || protocol === 'ftp'
+  const showNetworkTools = protocol === 'telnet' || protocol === 'ssh' || protocol === 'ftp'
+
   return (
     <form
+      className="ct-session-form"
       onSubmit={(e) => {
         e.preventDefault()
         void run(onConnect !== undefined ? 'connect' : 'save')
       }}
-      style={{ display: 'flex', flexDirection: 'column', gap: T.space.sm }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 0 }}
     >
-      <div style={sectionTitle}>基本</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: T.space.md }}>
-        <div>
-          <label htmlFor={pid('name')} style={labelStyle}>
-            名称
-          </label>
-          <input id={pid('name')} value={name} onChange={(e) => setName(e.target.value)} placeholder="留空则用主机地址" style={inputStyle} />
-        </div>
-        <div>
-          <label htmlFor={pid('group')} style={labelStyle}>
-            分组
-          </label>
-          <input id={pid('group')} list={pid('groups')} value={group} onChange={(e) => setGroup(e.target.value)} placeholder="如 团队公共仿真环境" style={inputStyle} />
-          <datalist id={pid('groups')}>
-            {groups.map((g) => (
-              <option key={g} value={g} />
-            ))}
-          </datalist>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr 100px', gap: T.space.md }}>
-        <div>
-          <label htmlFor={pid('proto')} style={labelStyle}>
-            协议
-          </label>
-          <select id={pid('proto')} value={protocol} onChange={(e) => changeProtocol(e.target.value as Protocol)} style={inputStyle}>
-            <option value="telnet">telnet</option>
-            <option value="ssh">ssh</option>
-            <option value="serial">serial（串口/Console）</option>
-            <option value="local">local（本地终端）</option>
-            <option value="ftp">ftp（FTP/FTPS 文件传输）</option>
-          </select>
-        </div>
-        <div style={{ display: protocol === 'local' ? 'none' : 'block' }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-            <label htmlFor={pid('host')} style={labelStyle}>
-              {protocol === 'serial' ? '串口设备' : '主机'}
-            </label>
-            <span aria-hidden="true" style={{ color: T.color.danger, fontSize: T.font.size.sm, paddingBottom: 4 }}>
-              *
-            </span>
-          </div>
-          <input id={pid('host')} aria-required="true" value={host} onChange={(e) => setHost(e.target.value)} placeholder={protocol === 'serial' ? '/dev/ttyUSB0' : '10.0.0.1'} style={inputStyle} />
-          {errors['host'] !== undefined && <div style={errorText}>{errors['host']}</div>}
-        </div>
-        <div style={{ display: protocol === 'local' ? 'none' : 'block' }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-            <label htmlFor={pid('port')} style={labelStyle}>
-              {protocol === 'serial' ? '波特率' : '端口'}
-            </label>
-            <span aria-hidden="true" style={{ color: T.color.danger, fontSize: T.font.size.sm, paddingBottom: 4 }}>
-              *
-            </span>
-          </div>
-          <input id={pid('port')} aria-required="true" value={port} onChange={(e) => setPort(e.target.value)} style={inputStyle} />
-          {errors['port'] !== undefined && <div style={errorText}>{errors['port']}</div>}
-        </div>
-      </div>
-      {mismatch !== '' && <div style={{ ...errorText, color: T.color.warn }}>{mismatch}</div>}
-
-      <div style={{ display: protocol === 'local' ? 'none' : 'flex', alignItems: 'center', gap: T.space.sm, flexWrap: 'wrap' }}>
-        <button type="button" data-testid="session-test" onClick={() => void testPort()} style={buttonBase}>
-          测试连通性
-        </button>
-        <button type="button" data-testid="session-diagnose" onClick={() => void diagnose()} style={buttonBase}>
-          诊断端口
-        </button>
-        {probe.text !== '' && (
-          <span data-testid="session-test-result" style={{ fontSize: T.font.size.xs, color: probe.state === 'ok' ? T.color.success : T.color.danger }}>
-            {probe.text}
-          </span>
-        )}
-        {diagnosis !== undefined && (
-          <span data-testid="session-diagnose-result" style={{ fontSize: T.font.size.xs, color: T.color.textDim }}>
-            {diagnosis.map((d) => `${d.port}${d.ok ? `✓${d.service === undefined || d.service === 'unknown' ? '' : `(${d.service})`}` : '×'}${d.current === true ? '←当前' : ''}`).join('  ')}
-          </span>
-        )}
-      </div>
-      {diagnosis !== undefined && (
-        <div data-testid="session-advice" style={{ fontSize: T.font.size.xs, color: T.color.textDim, lineHeight: 1.7 }}>
-          {(() => {
-            const current = diagnosis.find((d) => d.current === true)
-            if (current?.ok === true) {
-              const svc = current.service
-              const protocolMatches = svc === protocol
-              return (
-                <>
-                  <div style={{ color: T.color.success }}>
-                    当前端口 {current.port} 可达{svc === undefined || svc === 'unknown' ? '' : `，服务是 ${svc}`}
-                    {protocolMatches ? '，与所选协议一致' : '，与所选协议不一致'}。
-                  </div>
-                  <div>
-                    {protocolMatches
-                      ? '端口和协议没问题，连不上通常是用户名/密码不对（或设备限制登录来源）。'
-                      : `建议把协议改为 ${svc ?? '对应协议'}（端口保持 ${current.port}）。`}
-                  </div>
-                  {!protocolMatches && (svc === 'ssh' || svc === 'telnet') && (
-                    <button
-                      type="button"
-                      data-testid="session-apply-suggestion"
-                      style={{ ...buttonBase, padding: '2px 8px' }}
-                      onClick={() => setProtocol(svc)}
-                    >
-                      改为 {svc}
-                    </button>
-                  )}
-                </>
-              )
-            }
-            const other = diagnosis.find((d) => d.ok === true)
-            if (other === undefined) return <span style={{ color: T.color.danger }}>这些端口都不通：确认端口映射/网络是否可达。</span>
-            const proto: Protocol = other.service === 'ssh' ? 'ssh' : 'telnet'
-            return (
-              <>
-                <div style={{ color: T.color.warn }}>
-                  当前端口 {current?.port ?? Number(port)} 不通；检测到 {other.port} 开放（{other.service ?? '未知服务'}）。
-                </div>
-                <button
-                  type="button"
-                  data-testid="session-apply-suggestion"
-                  style={{ ...buttonBase, padding: '2px 8px' }}
-                  onClick={() => {
-                    setProtocol(proto)
-                    setPort(String(other.port))
-                  }}
-                >
-                  改用 {proto} + 端口 {other.port}
-                </button>
-              </>
-            )
-          })()}
-        </div>
-      )}
-
-      {protocol === 'ssh' && (
-        <>
-          <div style={sectionTitle}>SSH</div>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim, lineHeight: 1.6 }}>
+      <section className="ct-form-section">
+        <div className="ct-form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <Field label="名称" htmlFor={pid('name')}>
             <input
-              type="checkbox"
-              data-testid="session-trust-hostkey"
-              checked={trustHostKey}
-              onChange={(e) => setTrustHostKey(e.target.checked)}
-              style={{ marginTop: 2 }}
+              id={pid('name')}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={protocol === 'local' ? '默认：本地终端' : '默认：主机地址'}
+              className="ct-form-input"
             />
-            <span>
-              信任该主机的指纹（首次连接必须勾选，否则会以 <code>Host denied</code> 失败）
-              <br />
-              <span style={{ color: T.color.textFaint }}>和 ssh 命令行的 yes/no 等价；仅对该会话生效。</span>
-            </span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim }}>
-            <input type="checkbox" data-testid="session-legacy" checked={allowLegacy} onChange={(e) => setAllowLegacy(e.target.checked)} />
-            允许老算法（老设备只支持 ssh-rsa / group1-sha1 / 3des-cbc）
-          </label>
-        </>
-      )}
-
-      {protocol === 'ssh' && (
-        <>
-          <div style={sectionTitle}>文件传输（SFTP）</div>
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim, lineHeight: 1.6 }}>
-            <input type="checkbox" data-testid="session-sftp" checked={sftp} onChange={(e) => setSftp(e.target.checked)} style={{ marginTop: 2 }} />
-            <span>
-              连接后可浏览远端文件（点窗格「文件」打开文件面板，可上传/下载/管理）
-              <br />
-              <span style={{ color: T.color.textFaint }}>SFTP 复用该 SSH 连接，无需额外配置。</span>
-            </span>
-          </label>
-          <div>
-            <label htmlFor={pid('sftpdir')} style={labelStyle}>
-              默认远端目录（可选）
-            </label>
-            <input id={pid('sftpdir')} data-testid="session-sftpdir" value={sftpDir} onChange={(e) => setSftpDir(e.target.value)} placeholder="如 /var/log（留空=登录目录）" style={inputStyle} />
-          </div>
-        </>
-      )}
-
-      {protocol === 'ftp' && (
-        <>
-          <div style={sectionTitle}>文件传输（FTP）</div>
-          <div style={{ fontSize: T.font.size.sm, color: T.color.textDim, lineHeight: 1.6 }}>
-            连接后打开文件浏览器（无终端），可上传/下载/管理远端文件。
-          </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim }}>
-            <input type="checkbox" data-testid="session-ftps" checked={secure} onChange={(e) => setSecure(e.target.checked)} />
-            加密 FTPS（显式 TLS）
-          </label>
-        </>
-      )}
-
-      {protocol === 'local' && (
-        <div style={{ fontSize: T.font.size.sm, color: T.color.textDim, lineHeight: 1.6 }}>
-          本地终端：将启动本机 shell（$SHELL，默认 /bin/bash），无需主机与认证。
-        </div>
-      )}
-      {protocol !== 'local' && (
-        <>
-      <div style={sectionTitle}>认证</div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: T.space.md }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-            <label htmlFor={pid('user')} style={labelStyle}>
-              用户名
-            </label>
-            <span aria-hidden="true" style={{ color: T.color.danger, fontSize: T.font.size.sm, paddingBottom: 4 }}>
-              *
-            </span>
-          </div>
-          <input id={pid('user')} aria-required="true" value={user} onChange={(e) => setUser(e.target.value)} style={inputStyle} autoComplete="username" />
-          {errors['user'] !== undefined && <div style={errorText}>{errors['user']}</div>}
-        </div>
-        <div>
-          <label htmlFor={pid('pass')} style={labelStyle}>
-            密码
-          </label>
-          <div style={{ display: 'flex', gap: T.space.xs }}>
+          </Field>
+          <Field label="分组" htmlFor={pid('group')}>
             <input
-              id={pid('pass')}
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value)
-                setClearSaved(false)
-              }}
-              placeholder={hasSavedPassword && !clearSaved ? '已保存（留空则不修改）' : ''}
-              style={inputStyle}
-              autoComplete="current-password"
+              id={pid('group')}
+              list={pid('groups')}
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              placeholder="选择或输入分组"
+              className="ct-form-input"
             />
-            <button type="button" onClick={() => setShowPassword((v) => !v)} style={{ ...buttonBase, whiteSpace: 'nowrap' }} aria-label={showPassword ? '隐藏明文' : '显示明文'}>
-              {showPassword ? '隐藏' : '显示'}
+            <datalist id={pid('groups')}>
+              {groups.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </Field>
+        </div>
+      </section>
+
+      <section className="ct-form-section">
+        <div className="ct-form-grid" style={{ gridTemplateColumns: protocol === 'local' ? '1fr' : '150px minmax(0, 1fr) 96px' }}>
+          <Field label="协议" htmlFor={pid('proto')}>
+            <select id={pid('proto')} value={protocol} onChange={(e) => changeProtocol(e.target.value as Protocol)} className="ct-form-select">
+              <option value="telnet">Telnet</option>
+              <option value="ssh">SSH</option>
+              <option value="serial">Serial（串口 / Console）</option>
+              <option value="local">本地终端</option>
+              <option value="ftp">FTP / FTPS</option>
+            </select>
+          </Field>
+          {protocol !== 'local' && (
+            <Field label={protocol === 'serial' ? '串口设备' : '主机'} htmlFor={pid('host')} required error={errors['host']}>
+              <input
+                id={pid('host')}
+                aria-required="true"
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder={protocol === 'serial' ? '/dev/ttyUSB0' : '10.0.0.1'}
+                className="ct-form-input"
+              />
+            </Field>
+          )}
+          {protocol !== 'local' && (
+            <Field label={protocol === 'serial' ? '波特率' : '端口'} htmlFor={pid('port')} required error={errors['port']}>
+              <input
+                id={pid('port')}
+                aria-required="true"
+                value={port}
+                onChange={(e) => setPort(e.target.value)}
+                className="ct-form-input"
+              />
+            </Field>
+          )}
+        </div>
+
+        {showNetworkTools && (
+          <div className="ct-form-tools">
+            <button type="button" data-testid="session-test" onClick={() => void testPort()} className="ct-form-btn">
+              测试连通性
             </button>
-          </div>
-        </div>
-      </div>
-
-      <label style={{ display: 'flex', alignItems: 'center', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim }}>
-        <input type="checkbox" data-testid="session-remember" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        记住密码（下次双击直接连接）
-      </label>
-      {remember && password === '' && !hasSavedPassword && (
-        <div style={{ ...errorText, color: T.color.warn }}>勾选了「记住密码」但没有输入密码：保存后仍会要求输入。</div>
-      )}
-      {remember && !secureStorage && (
-        <div style={{ ...errorText, color: T.color.warn }}>系统未提供密钥环，密码将以明文保存在本机配置文件，请注意风险</div>
-      )}
-      {hasSavedPassword && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: T.space.sm, fontSize: T.font.size.sm, color: T.color.textDim }}>
-          <input type="checkbox" data-testid="session-clear-password" checked={clearSaved} onChange={(e) => setClearSaved(e.target.checked)} />
-          清除已保存的密码
-        </label>
-      )}
-        </>
-      )}
-      {warnings.length > 0 && warnings.map((w) => <div key={w} style={{ ...errorText, color: T.color.warn }}>{w}</div>)}
-
-      <div>
-        <button
-          type="button"
-          onClick={() => setAdvanced((v) => !v)}
-          style={{ ...buttonBase, background: 'transparent', border: 'none', color: T.color.textDim, padding: 0, fontSize: T.font.size.sm }}
-        >
-          {advanced ? '▾' : '▸'} 高级选项
-        </button>
-        {advanced && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: T.space.md, marginTop: T.space.sm }}>
-            <div>
-              <label htmlFor={pid('bs')} style={labelStyle}>
-                退格键
-              </label>
-              <select id={pid('bs')} data-testid="session-backspace" value={backspace} onChange={(e) => setBackspace(e.target.value as 'bs' | 'del')} style={inputStyle}>
-                <option value="bs">BS (0x08) —— 路由器/VRP 常用</option>
-                <option value="del">DEL (0x7f) —— Linux 常用</option>
-              </select>
-            </div>
-            <label style={{ display: 'flex', gap: T.space.sm, alignItems: 'center', marginTop: 22, fontSize: T.font.size.sm, color: T.color.textDim }}>
-              <input type="checkbox" data-testid="session-send-arrows" checked={sendArrows} onChange={(e) => setSendArrows(e.target.checked)} />
-              发送方向键（↑/↓ 调历史）
-            </label>
-            <div>
-              <label htmlFor={pid('charset')} style={labelStyle}>
-                字符集
-              </label>
-              <select id={pid('charset')} data-testid="session-charset" value={charset} onChange={(e) => setCharset(e.target.value as 'utf-8' | 'gbk' | 'big5')} style={inputStyle}>
-                <option value="utf-8">UTF-8（默认）</option>
-                <option value="gbk">GBK（ZTE/华为老设备）</option>
-                <option value="big5">Big5（繁体）</option>
-              </select>
-            </div>
-            {protocol === 'ssh' && (
-              <>
-                <div>
-                  <label htmlFor={pid('keypath')} style={labelStyle}>
-                    SSH 私钥路径（可选，优先于密码）
-                  </label>
-                  <input id={pid('keypath')} data-testid="session-keypath" value={privateKeyPath} placeholder="~/.ssh/id_ed25519" onChange={(e) => setPrivateKeyPath(e.target.value)} style={inputStyle} />
-                </div>
-                <div>
-                  <label htmlFor={pid('passphrase')} style={labelStyle}>
-                    私钥口令（可选，不保存）
-                  </label>
-                  <input id={pid('passphrase')} type="password" data-testid="session-passphrase" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} style={inputStyle} />
-                </div>
-              </>
+            <button type="button" data-testid="session-diagnose" onClick={() => void diagnose()} className="ct-form-btn">
+              诊断端口
+            </button>
+            {probe.text !== '' && (
+              <span data-testid="session-test-result" className={`ct-form-chip ${probe.state === 'ok' ? 'is-ok' : 'is-fail'}`}>
+                {probe.text}
+              </span>
+            )}
+            {diagnosis !== undefined && (
+              <span data-testid="session-diagnose-result" style={{ fontSize: 11, color: 'var(--ct-text-faint)', marginLeft: 'auto' }}>
+                {diagnosis.map((d) => `${d.port}${d.ok ? `✓${d.service === undefined || d.service === 'unknown' ? '' : `(${d.service})`}` : '×'}${d.current === true ? '←当前' : ''}`).join('  ')}
+              </span>
             )}
           </div>
         )}
-      </div>
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: T.space.sm, paddingTop: T.space.sm, marginTop: T.space.xs, borderTop: `1px solid ${T.color.border}`, position: 'sticky', bottom: 0, background: T.color.panel, zIndex: 1 }}>
+        {mismatch !== '' && <div className="ct-form-callout is-warn">{mismatch}</div>}
+
+        {diagnosis !== undefined && (
+          <div
+            data-testid="session-advice"
+            className={`ct-form-callout ${
+              diagnosis.find((d) => d.current === true)?.ok === true ? 'is-ok' : diagnosis.some((d) => d.ok) ? 'is-warn' : 'is-danger'
+            }`}
+          >
+            {(() => {
+              const current = diagnosis.find((d) => d.current === true)
+              if (current?.ok === true) {
+                const svc = current.service
+                const protocolMatches = svc === protocol
+                return (
+                  <>
+                    <div>
+                      端口 {current.port} 可达{svc === undefined || svc === 'unknown' ? '' : `，检测到 ${svc} 服务`}，
+                      {protocolMatches ? '与所选协议一致。' : '与所选协议不一致。'}
+                    </div>
+                    {!protocolMatches && (svc === 'ssh' || svc === 'telnet') && (
+                      <button
+                        type="button"
+                        data-testid="session-apply-suggestion"
+                        className="ct-form-btn"
+                        style={{ marginTop: 8 }}
+                        onClick={() => setProtocol(svc)}
+                      >
+                        改为 {svc}
+                      </button>
+                    )}
+                  </>
+                )
+              }
+              const other = diagnosis.find((d) => d.ok === true)
+              if (other === undefined) return <div>检测的常用端口均不可达。</div>
+              const proto: Protocol = other.service === 'ssh' ? 'ssh' : 'telnet'
+              return (
+                <>
+                  <div>
+                    当前端口 {current?.port ?? Number(port)} 不可达；{other.port} 端口开放（{other.service ?? '未知服务'}）。
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="session-apply-suggestion"
+                    className="ct-form-btn"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setProtocol(proto)
+                      setPort(String(other.port))
+                    }}
+                  >
+                    改用 {proto} · 端口 {other.port}
+                  </button>
+                </>
+              )
+            })()}
+          </div>
+        )}
+      </section>
+
+      {protocol === 'ssh' && (
+        <section className="ct-form-section">
+          <div className="ct-form-section-title">SSH</div>
+          <div className="ct-form-panel">
+            <label className="ct-form-check">
+              <input
+                type="checkbox"
+                data-testid="session-trust-hostkey"
+                checked={trustHostKey}
+                onChange={(e) => setTrustHostKey(e.target.checked)}
+              />
+              <span>
+                <strong>信任主机密钥</strong>
+                <span className="ct-form-check-desc">关闭时拒绝未确认的 SSH 主机密钥。</span>
+              </span>
+            </label>
+            <label className="ct-form-check">
+              <input type="checkbox" data-testid="session-legacy" checked={allowLegacy} onChange={(e) => setAllowLegacy(e.target.checked)} />
+              <span>
+                <strong>兼容旧算法</strong>
+                <span className="ct-form-check-desc">允许 ssh-rsa、group1-sha1 与 3des-cbc。</span>
+              </span>
+            </label>
+          </div>
+        </section>
+      )}
+
+      {protocol === 'ssh' && (
+        <section className="ct-form-section">
+          <div className="ct-form-section-title">文件传输</div>
+          <div className="ct-form-panel">
+            <label className="ct-form-check">
+              <input type="checkbox" data-testid="session-sftp" checked={sftp} onChange={(e) => setSftp(e.target.checked)} />
+              <span>
+                <strong>启用 SFTP 文件面板</strong>
+                <span className="ct-form-check-desc">复用当前 SSH 会话浏览与传输文件。</span>
+              </span>
+            </label>
+            {sftp && (
+              <Field label="默认远端目录" htmlFor={pid('sftpdir')} hint="留空使用登录目录">
+                <input
+                  id={pid('sftpdir')}
+                  data-testid="session-sftpdir"
+                  value={sftpDir}
+                  onChange={(e) => setSftpDir(e.target.value)}
+                  placeholder="/var/log"
+                  className="ct-form-input"
+                />
+              </Field>
+            )}
+          </div>
+        </section>
+      )}
+
+      {protocol === 'ftp' && (
+        <section className="ct-form-section">
+          <div className="ct-form-section-title">文件传输</div>
+          <div className="ct-form-panel">
+            <label className="ct-form-check">
+              <input type="checkbox" data-testid="session-ftps" checked={secure} onChange={(e) => setSecure(e.target.checked)} />
+              <span>
+                <strong>使用 FTPS（显式 TLS）</strong>
+                <span className="ct-form-check-desc">连接后直接进入文件浏览器，不打开终端。</span>
+              </span>
+            </label>
+          </div>
+        </section>
+      )}
+
+      {protocol === 'local' && (
+        <section className="ct-form-section">
+          <div className="ct-form-section-title">本地终端</div>
+          <div className="ct-form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <Field label="Shell" htmlFor={pid('localshell')} hint="留空自动检测">
+              <input
+                id={pid('localshell')}
+                data-testid="session-local-shell"
+                value={localShell}
+                onChange={(e) => setLocalShell(e.target.value)}
+                placeholder="zsh / bash / sh"
+                list={pid('shells')}
+                className="ct-form-input"
+              />
+              <datalist id={pid('shells')}>
+                <option value="/usr/bin/zsh" />
+                <option value="/bin/bash" />
+                <option value="/bin/sh" />
+              </datalist>
+            </Field>
+            <Field label="工作目录" htmlFor={pid('localcwd')} hint="留空使用用户主目录">
+              <input
+                id={pid('localcwd')}
+                data-testid="session-local-cwd"
+                value={localCwd}
+                onChange={(e) => setLocalCwd(e.target.value)}
+                placeholder="~/project"
+                className="ct-form-input"
+              />
+            </Field>
+          </div>
+        </section>
+      )}
+
+      {showAuth && (
+        <section className="ct-form-section">
+          <div className="ct-form-section-title">认证</div>
+          <div className="ct-form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <Field label="用户名" htmlFor={pid('user')} required error={errors['user']}>
+              <input
+                id={pid('user')}
+                aria-required="true"
+                value={user}
+                onChange={(e) => setUser(e.target.value)}
+                className="ct-form-input"
+                autoComplete="username"
+              />
+            </Field>
+            <Field label="密码" htmlFor={pid('pass')}>
+              <div className="ct-password-row">
+                <input
+                  id={pid('pass')}
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    setClearSaved(false)
+                  }}
+                  placeholder={hasSavedPassword && !clearSaved ? '已保存，留空不修改' : ''}
+                  className="ct-form-input"
+                  autoComplete="current-password"
+                />
+                <button type="button" onClick={() => setShowPassword((v) => !v)} className="ct-form-btn" aria-label={showPassword ? '隐藏明文' : '显示明文'}>
+                  {showPassword ? '隐藏' : '显示'}
+                </button>
+              </div>
+            </Field>
+          </div>
+
+          <div className="ct-form-panel">
+            <label className="ct-form-check">
+              <input type="checkbox" data-testid="session-remember" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              <span>
+                <strong>记住密码</strong>
+                <span className="ct-form-check-desc">下次连接时自动填入已保存的密码。</span>
+              </span>
+            </label>
+            {hasSavedPassword && (
+              <label className="ct-form-check">
+                <input type="checkbox" data-testid="session-clear-password" checked={clearSaved} onChange={(e) => setClearSaved(e.target.checked)} />
+                <span>清除已保存的密码</span>
+              </label>
+            )}
+          </div>
+          {remember && !secureStorage && (
+            <div className="ct-form-callout is-danger">当前环境无法使用系统密钥环，密码将以可还原形式保存在本机配置文件中。</div>
+          )}
+        </section>
+      )}
+
+      {warnings.length > 0 &&
+        warnings.map((w) => (
+          <div key={w} className="ct-form-callout is-warn" style={{ marginTop: 12 }}>
+            {w}
+          </div>
+        ))}
+
+      {protocol !== 'ftp' && (
+      <div>
+        <button type="button" className="ct-form-advanced-toggle" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)}>
+          <span aria-hidden="true" className="ct-form-advanced-caret">
+            {advanced ? '▾' : '▸'}
+          </span>
+          高级选项
+        </button>
+        {advanced && (
+          <div className="ct-form-advanced">
+            <div className="ct-form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+              <Field label="退格键" htmlFor={pid('bs')}>
+                <select
+                  id={pid('bs')}
+                  data-testid="session-backspace"
+                  value={backspace}
+                  onChange={(e) => setBackspace(e.target.value as 'bs' | 'del')}
+                  className="ct-form-select"
+                >
+                  <option value="bs">BS (0x08) · 路由设备</option>
+                  <option value="del">DEL (0x7f) · Linux / Unix</option>
+                </select>
+              </Field>
+              <Field label="字符集" htmlFor={pid('charset')}>
+                <select
+                  id={pid('charset')}
+                  data-testid="session-charset"
+                  value={charset}
+                  onChange={(e) => setCharset(e.target.value as 'utf-8' | 'gbk' | 'big5')}
+                  className="ct-form-select"
+                >
+                  <option value="utf-8">UTF-8</option>
+                  <option value="gbk">GBK</option>
+                  <option value="big5">Big5</option>
+                </select>
+              </Field>
+              <Field label="方向键">
+                <label className="ct-form-check" style={{ height: 34, alignItems: 'center' }}>
+                  <input type="checkbox" data-testid="session-send-arrows" checked={sendArrows} onChange={(e) => setSendArrows(e.target.checked)} />
+                  <span>发送 ↑ / ↓</span>
+                </label>
+              </Field>
+              {protocol === 'ssh' && (
+                <>
+                  <Field label="SSH 私钥路径" htmlFor={pid('keypath')} hint="设置后优先于密码">
+                    <input
+                      id={pid('keypath')}
+                      data-testid="session-keypath"
+                      value={privateKeyPath}
+                      placeholder="~/.ssh/id_ed25519"
+                      onChange={(e) => setPrivateKeyPath(e.target.value)}
+                      className="ct-form-input"
+                    />
+                  </Field>
+                  <Field label="私钥口令" htmlFor={pid('passphrase')} hint="仅本次连接使用，不保存">
+                    <input
+                      id={pid('passphrase')}
+                      type="password"
+                      data-testid="session-passphrase"
+                      value={passphrase}
+                      onChange={(e) => setPassphrase(e.target.value)}
+                      className="ct-form-input"
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      )}
+
+      <div className="ct-form-footer">
         {onCancel !== undefined && (
-          <button type="button" data-testid="session-cancel" onClick={onCancel} style={buttonBase}>
+          <button type="button" data-testid="session-cancel" onClick={onCancel} className="ct-form-btn ct-form-btn-ghost">
             取消
           </button>
         )}
-        <button type="button" data-testid="session-save" onClick={() => void run('save')} style={buttonBase} disabled={busy !== undefined}>
+        <button type="button" data-testid="session-save" onClick={() => void run('save')} className="ct-form-btn ct-form-btn-save" disabled={busy !== undefined}>
           {busy === 'save' ? '保存中…' : '保存'}
         </button>
         {onConnect !== undefined && (
-          <button type="submit" style={{ ...primaryButton, opacity: busy === undefined ? 1 : 0.6 }} disabled={busy !== undefined}>
+          <button type="submit" className="ct-form-btn ct-form-btn-primary" disabled={busy !== undefined}>
             {busy === 'connect' ? '连接中…' : '保存并连接'}
           </button>
         )}
       </div>
-      {fieldHint !== undefined && null}
     </form>
   )
 }

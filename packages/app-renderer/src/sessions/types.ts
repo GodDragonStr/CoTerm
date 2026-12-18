@@ -5,7 +5,7 @@ export interface DeviceDraft {
   deviceId: string
   /** 标签标题（可选；缺省按会话库名称/主机回退）。 */
   title?: string
-  protocol: 'telnet' | 'ssh' | 'serial'
+  protocol: 'telnet' | 'ssh' | 'serial' | 'local'
   host: string
   port: number
   user: string
@@ -17,4 +17,6 @@ export interface DeviceDraft {
   charset?: 'utf-8' | 'gbk' | 'big5'
   privateKeyPath?: string
   passphrase?: string
+  shell?: string
+  cwd?: string
 }

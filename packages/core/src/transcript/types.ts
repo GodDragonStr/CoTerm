@@ -30,6 +30,8 @@ export interface Actor {
   kind: 'human' | 'ai'
   /** AI 接入时由 Agent 自报的名称（如 'opencode'）。 */
   name?: string
+  /** AI 本次操作意图，供人机共视展示；应简短精炼。 */
+  intent?: string
 }
 
 export interface TranscriptLine {

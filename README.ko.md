@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | **한국어** | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm은 AI 네이티브 데스크톱 터미널입니다. SSH / Telnet / 시리얼 콘솔 / 로컬 셸 / FTP / SFTP를 지원하며 **MCP(Model Context Protocol) 서버**를 내장해 사람과 AI 에이전트가 같은 터미널 세션에서 협업할 수 있습니다. 세션 기록 및 재생, 보고서 내보내기, 구문 강조 플러그인, 엔지니어링 활동 그래프도 제공합니다.
+CoTerm은 AI 네이티브 데스크톱 터미널입니다. SSH / Telnet / 시리얼 콘솔 / 로컬 셸 / FTP / SFTP를 지원하며 **MCP(Model Context Protocol) 서버**를 내장해 사람과 AI 에이전트가 같은 터미널 세션에서 협업할 수 있습니다. 세션 기록 및 재생, 보고서 내보내기, 구문 강조 플러그인, 작업 의도, 궤적 및 엔지니어링 활동 그래프도 제공합니다.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="AI 활동 패널이 있는 CoTerm 터미널" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="CoTerm 터미널" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="CoTerm 궤적 타임라인" width="49%">
 </p>
 
 ## 기능
@@ -28,8 +31,8 @@ CoTerm은 AI 네이티브 데스크톱 터미널입니다. SSH / Telnet / 시리
 - **장비 인식**: ZTE ZXR10 / Huawei VRP / 범용 장비 프롬프트를 자동으로 인식하고 페이징을 끄며, 장비 에코와 문자셋(UTF-8 / GBK / Big5)을 처리합니다.
 - **터미널 경험**: 탭과 분할 창, xterm.js 렌더링, 줄 번호와 타임스탬프, 검색, 대체 화면, 재연결, CJK 및 글리프 대체.
 - **세션 기록 및 재생**: 원시 바이트 스트림 + 구조화된 트랜스크립트를 저장하고 과거 세션을 읽기 전용으로 재생하며 PNG / PDF / HTML 보고서로 내보냅니다.
-- **AI 네이티브(MCP)**: 메인 프로세스에 내장 MCP 서버(`127.0.0.1`만, Bearer 토큰), 18개의 `coterm_*` 도구 제공. AI가 연 세션은 CoTerm 창에 실시간으로 표시되며 위험 명령은 사람의 승인이 필요합니다.
-- **엔지니어링 활동 그래프**: 터미널 세션 / 명령 / 파일 / 승인 / 의도와 Git, Dagu, PostgreSQL 데이터 소스를 수영 레인과 그래프로 집계합니다.
+- **AI 네이티브(MCP)**: 메인 프로세스에 내장 MCP 서버(`127.0.0.1`만, Bearer 토큰)로 22개의 `coterm_*` 도구를 제공합니다 — 세션 병렬 열기, 최대 200개 창 대상 일괄 명령, 장시간 명령 비동기 실행, 작업 의도·Agent 이름 표시, 사람 승인과 전체 감사 로그. AI가 연 세션은 CoTerm 창에 실시간으로 표시됩니다.
+- **궤적 및 엔지니어링 활동 그래프**: 타임라인 / 그래프 / 요약 3개 보기로 세션·명령·파일·승인·의도를 Git·Dagu·PostgreSQL 데이터 소스와 통합합니다.
 - **플러그인 및 강조**: 기본 강조 플러그인, Tabby 규칙 가져오기 지원. 플러그인은 별도 호스트 프로세스에서 격리 실행됩니다.
 
 ## 저장소 구조

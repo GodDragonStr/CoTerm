@@ -60,11 +60,12 @@ export function Dialog({ title, subtitle, onClose, children, footer, width = 520
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(4, 7, 11, 0.72)',
-        backdropFilter: 'blur(3px)',
+        background: 'rgba(3, 5, 9, 0.78)',
+        backdropFilter: 'blur(8px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        padding: 24,
         zIndex: 100,
         fontFamily: T.font.ui,
       }}
@@ -77,34 +78,35 @@ export function Dialog({ title, subtitle, onClose, children, footer, width = 520
         data-testid={testId}
         style={{
           width,
-          maxWidth: '92vw',
+          maxWidth: '94vw',
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
           background: T.color.panel,
           border: `1px solid ${T.color.borderStrong}`,
-          borderRadius: T.radius.lg,
-          boxShadow: T.shadow.lg,
+          borderRadius: 14,
+          boxShadow: '0 28px 80px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(0, 0, 0, 0.35)',
           animation: 'coterm-dialog-in 140ms cubic-bezier(0.2, 0, 0.2, 1)',
           overflow: 'hidden',
         }}
       >
-        <header style={{ padding: `${T.space.lg}px ${T.space.xl}px ${T.space.md}`, borderBottom: `1px solid ${T.color.border}`, display: 'flex', alignItems: 'flex-start', gap: T.space.md }}>
+        <header style={{ padding: '18px 22px 13px', borderBottom: `1px solid ${T.color.border}`, display: 'flex', alignItems: 'flex-start', gap: T.space.md }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: T.font.size.xl, fontWeight: 600, color: T.color.text }}>{title}</div>
-            {subtitle !== undefined && <div style={{ marginTop: T.space.xs, fontSize: T.font.size.sm, color: T.color.textDim }}>{subtitle}</div>}
+            <div style={{ fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em', color: T.color.text, lineHeight: 1.35 }}>{title}</div>
+            {subtitle !== undefined && <div style={{ marginTop: 4, fontSize: T.font.size.sm, color: T.color.textFaint, lineHeight: 1.4 }}>{subtitle}</div>}
           </div>
           <button
             type="button"
             aria-label="关闭"
             data-testid="dialog-close"
+            className="ct-dialog-close"
             onClick={() => onCloseRef.current()}
-            style={{ flex: '0 0 auto', width: 28, height: 28, lineHeight: '24px', borderRadius: T.radius.sm, border: 'none', background: 'transparent', color: T.color.textDim, fontSize: 18, cursor: 'pointer' }}
+            style={{ flex: '0 0 auto', width: 28, height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1, borderRadius: 6, border: '1px solid transparent', background: 'transparent', color: T.color.textFaint, fontSize: 18, cursor: 'pointer' }}
           >
             ×
           </button>
         </header>
-        <div style={{ padding: `${T.space.sm}px ${T.space.xl}px ${T.space.lg}`, overflow: 'auto', flex: 1 }}>{children}</div>
+        <div style={{ padding: '6px 22px 18px', overflow: 'auto', flex: 1 }}>{children}</div>
         {footer !== undefined && (
           <footer
             style={{

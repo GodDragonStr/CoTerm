@@ -13,13 +13,16 @@
 
 **简体中文** | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm 是一个 AI 原生桌面终端：支持 SSH / Telnet / 串口 / 本地 Shell / FTP / SFTP，内置 **MCP（Model Context Protocol）服务**，让人和 AI Agent 在同一个终端会话里协同工作；同时提供会话录制与回放、报告导出、语法高亮插件和工程活动图谱。
+CoTerm 是一个 AI 原生桌面终端：支持 SSH / Telnet / 串口 / 本地 Shell / FTP / SFTP，内置 **MCP（Model Context Protocol）服务**，让人和 AI Agent 在同一个终端会话里协同工作；同时提供会话录制与回放、报告导出、语法高亮插件、操作意图与轨迹 / 工程活动图谱。
 
 > **English:** CoTerm is an AI-native desktop terminal built on Electron and xterm.js. It supports SSH, Telnet, serial consoles, local shells and FTP/SFTP, records and replays sessions, and ships with a local MCP server so AI agents can drive the same terminal a human is watching — with dangerous-command approval and full audit trails.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="CoTerm 终端与 AI 活动面板" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="CoTerm 终端" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="CoTerm 轨迹时间线" width="49%">
 </p>
 
 ## 特性
@@ -30,8 +33,8 @@ CoTerm 是一个 AI 原生桌面终端：支持 SSH / Telnet / 串口 / 本地 S
 - **设备感知**：自动识别 ZTE ZXR10 / Huawei VRP / 通用设备提示符，自动关闭分页，处理设备回显与字符集（UTF-8 / GBK / Big5）。
 - **终端体验**：多标签与分屏、xterm.js 渲染、行号与时间戳、查找、备用屏、断线重连、CJK 与缺字形降级。
 - **会话记录与回放**：原始字节流 + 结构化 transcript 落盘，历史会话只读回放，支持导出 PNG / PDF / HTML 报告。
-- **AI 原生（MCP）**：主进程内嵌本地 MCP Server（仅 `127.0.0.1`，Bearer Token），提供 18 个 `coterm_*` 工具；AI 打开的会话会同步显示在 CoTerm 窗口中，危险命令需人工审批。
-- **工程活动图谱**：终端会话 / 命令 / 文件 / 审批 / 意图与 Git、Dagu、PostgreSQL 数据源聚合为泳道与图谱。
+- **AI 原生（MCP）**：主进程内嵌本地 MCP Server（仅 `127.0.0.1`，Bearer Token），提供 22 个 `coterm_*` 工具——并行打开会话、最多 200 个窗口批量/异步命令、操作意图与 Agent 名称标注、人工审批与完整审计轨迹；AI 打开的会话实时显示在 CoTerm 窗口中。
+- **轨迹与工程活动图谱**：时间线 / 图谱 / 摘要三种视图，汇聚会话、命令、文件、审批与意图，并接入 Git、Dagu、PostgreSQL 数据源。
 - **插件与高亮**：原生高亮插件，支持导入 Tabby 规则；插件通过独立 host 进程隔离运行。
 
 ## 仓库结构

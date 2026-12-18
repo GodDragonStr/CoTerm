@@ -7,6 +7,7 @@ export type ActivityNodeKind = 'session' | 'command' | 'file' | 'approval' | 'in
 export interface ActivityActor {
   kind: 'human' | 'ai'
   name?: string
+  intent?: string
 }
 
 /** 非终端工程活动（由各数据源采集器产出，统一并入泳道/图谱/意图）。 */
@@ -143,7 +144,11 @@ export interface ActivityOptions {
 function actorOf(ev: TrajectoryEvent): ActivityActor | undefined {
   if (ev.actor === undefined) return undefined
   const kind = ev.actor.kind === 'ai' ? 'ai' : 'human'
-  return { kind, ...(ev.actor.name === undefined ? {} : { name: ev.actor.name }) }
+  return {
+    kind,
+    ...(ev.actor.name === undefined ? {} : { name: ev.actor.name }),
+    ...(ev.actor.intent === undefined ? {} : { intent: ev.actor.intent }),
+  }
 }
 
 function deviceLabel(deviceId: string | undefined, opts: ActivityOptions): string {

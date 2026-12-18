@@ -71,11 +71,11 @@ export function Menu({ label, title, testId, items }: MenuProps): JSX.Element {
         onClick={() => setOpen((v) => !v)}
         style={{
           background: open ? T.color.panelAlt : 'transparent',
-          border: 'none',
+          border: `1px solid ${open ? T.color.borderStrong : 'transparent'}`,
           color: open ? T.color.text : T.color.textDim,
           cursor: 'pointer',
-          fontSize: 'inherit',
-          padding: '0 6px',
+          fontSize: T.font.size.sm,
+          padding: '2px 7px',
           height: 24,
           borderRadius: T.radius.sm,
         }}
@@ -95,13 +95,13 @@ export function Menu({ label, title, testId, items }: MenuProps): JSX.Element {
               top: pos.top,
               maxHeight: pos.maxHeight,
               overflowY: 'auto',
-              minWidth: 200,
+              minWidth: 204,
               background: T.color.panelAlt,
-              border: `1px solid ${T.color.border}`,
-              borderRadius: T.radius.sm,
-              boxShadow: '0 8px 28px rgba(0,0,0,0.5)',
+              border: `1px solid ${T.color.borderStrong}`,
+              borderRadius: T.radius.md,
+              boxShadow: '0 12px 32px rgba(0, 0, 0, 0.5)',
               zIndex: 9999,
-              padding: '4px 0',
+              padding: 4,
             }}
           >
             {items.map((it, i) => (
@@ -109,6 +109,7 @@ export function Menu({ label, title, testId, items }: MenuProps): JSX.Element {
                 key={`${i}-${it.label}`}
                 type="button"
                 role="menuitem"
+                className="ct-menu-item"
                 data-testid={it.testId}
                 title={it.title}
                 disabled={it.disabled === true}
@@ -119,12 +120,13 @@ export function Menu({ label, title, testId, items }: MenuProps): JSX.Element {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 6,
+                  gap: 7,
                   width: '100%',
                   textAlign: 'left',
-                  padding: '5px 12px',
+                  padding: '6px 9px',
                   background: 'transparent',
                   border: 'none',
+                  borderRadius: T.radius.sm,
                   color: it.disabled === true ? T.color.textFaint : T.color.text,
                   fontSize: T.font.size.sm,
                   cursor: it.disabled === true ? 'not-allowed' : 'pointer',

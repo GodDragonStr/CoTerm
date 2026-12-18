@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | **Français** | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm est un terminal de bureau natif pour l'IA. Il prend en charge SSH / Telnet / console série / shell local / FTP / SFTP et embarque un **serveur MCP (Model Context Protocol)**, permettant aux humains et aux agents IA de travailler dans la même session de terminal. Il offre également l'enregistrement et la relecture des sessions, l'export de rapports, des plugins de coloration syntaxique et un graphe d'activité d'ingénierie.
+CoTerm est un terminal de bureau natif pour l'IA. Il prend en charge SSH / Telnet / console série / shell local / FTP / SFTP et embarque un **serveur MCP (Model Context Protocol)**, permettant aux humains et aux agents IA de travailler dans la même session de terminal. Il offre également l'enregistrement et la relecture des sessions, l'export de rapports, des plugins de coloration syntaxique, des intentions d'opération et une vue trajectoire / graphe d'activité.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="Terminal CoTerm avec panneau d'activité IA" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="Terminal CoTerm" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="Chronologie de trajectoire CoTerm" width="49%">
 </p>
 
 ## Fonctionnalités
@@ -28,8 +31,8 @@ CoTerm est un terminal de bureau natif pour l'IA. Il prend en charge SSH / Telne
 - **Détection d'équipements** : reconnaissance automatique des invites ZTE ZXR10 / Huawei VRP / génériques, désactivation de la pagination, gestion de l'écho et des jeux de caractères (UTF-8 / GBK / Big5).
 - **Expérience terminal** : onglets et volets fractionnés, rendu xterm.js, numéros de ligne et horodatages, recherche, écran alternatif, reconnexion, prise en charge CJK et repli des glyphes manquants.
 - **Enregistrement et relecture** : flux d'octets brut + transcription structurée sur disque, relecture en lecture seule des sessions passées, export de rapports PNG / PDF / HTML.
-- **Natif IA (MCP)** : serveur MCP local intégré au processus principal (uniquement `127.0.0.1`, jeton Bearer) exposant 18 outils `coterm_*` ; les sessions ouvertes par une IA apparaissent dans la fenêtre CoTerm, et les commandes dangereuses exigent une validation humaine.
-- **Graphe d'activité d'ingénierie** : agrège sessions / commandes / fichiers / validations / intentions avec les sources Git, Dagu et PostgreSQL dans des couloirs et des vues en graphe.
+- **Natif IA (MCP)** : serveur MCP local intégré au processus principal (uniquement `127.0.0.1`, jeton Bearer) exposant 22 outils `coterm_*` — ouverture parallèle de sessions, commandes groupées sur jusqu'à 200 fenêtres, tâches asynchrones, étiquettes d'intention et d'agent, validation humaine et piste d'audit complète ; les sessions ouvertes par une IA apparaissent en direct dans la fenêtre CoTerm.
+- **Trajectoire et graphe d'activité** : vues chronologie, graphe et synthèse des sessions, commandes, fichiers, validations et intentions, unifiées avec les sources Git, Dagu et PostgreSQL.
 - **Plugins et coloration** : plugin de coloration natif avec import de règles Tabby ; les plugins s'exécutent isolés dans un processus hôte dédié.
 
 ## Structure du dépôt

@@ -19,6 +19,10 @@ export interface SessionOptions {
   sftpDir?: string
   /** FTP：是否使用 FTPS（显式 TLS）。 */
   secure?: boolean
+  /** 本地终端：指定 shell 可执行文件（空=自动选择）。 */
+  localShell?: string
+  /** 本地终端：启动工作目录（空=用户主目录）。 */
+  localCwd?: string
 }
 
 export interface Session {

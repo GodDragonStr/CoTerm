@@ -75,6 +75,7 @@ const api: CotermApi = {
   replayLines: (sessionId: string) => ipcRenderer.invoke(IPC.replayLines, sessionId) as Promise<never[]>,
   replayRaw: (sessionId: string) => ipcRenderer.invoke(IPC.replayRaw, sessionId) as Promise<{ data: Uint8Array; seq: number }>,
   buildInfo: () => ipcRenderer.invoke(IPC.buildInfo) as Promise<{ builtAt: string; version: string }>,
+  secureStorage: () => ipcRenderer.invoke(IPC.secureStorage) as Promise<boolean>,
   diagnoseRaw: (sessionId: string) => ipcRenderer.invoke(IPC.diagnoseRaw, sessionId) as Promise<{ bytes: Uint8Array; seq: number }>,
   exportReport: (sessionIds: string[], title: string) =>
     ipcRenderer.invoke(IPC.exportReport, { sessionIds, title }) as Promise<{ pngPath: string; pdfPath: string }>,
@@ -103,6 +104,8 @@ const api: CotermApi = {
     ipcRenderer.on(IPC.aiActivity, handler)
     return () => ipcRenderer.off(IPC.aiActivity, handler)
   },
+  cancelCommand: (sessionId: string, cmdId: string) =>
+    ipcRenderer.invoke(IPC.cancelCommand, { sessionId, cmdId }) as Promise<boolean>,
   onExternalSession: (cb) => {
     const handler = (_e: unknown, payload: ExternalSessionInfo): void => cb(payload)
     ipcRenderer.on(IPC.externalSession, handler)

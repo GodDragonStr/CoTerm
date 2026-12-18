@@ -6,7 +6,7 @@ import { createByteTranscoder, type ByteTranscoder } from '@coterm/core/transcri
 import { createLineSplitter } from '@coterm/core/transcript/splitter'
 import { applyWrapLookahead, classifyLine } from '@coterm/core/transcript/classify'
 import type { Actor, HighlightSpan, TranscriptLine, TransportState } from '@coterm/core/transcript/types'
-import { CommandExecutor } from '@coterm/core/exec/executor'
+import { CommandExecutor, type CommandTaskSnapshot } from '@coterm/core/exec/executor'
 import { LineRing } from '@coterm/core/transcript/ring'
 import { PAGING_MARKER } from '@coterm/core/device/paging'
 import type { EventBus } from '@coterm/core/obs/events'
@@ -276,36 +276,69 @@ export class DeviceSession {
     | { status: 'ok' | 'timeout'; cmdId: string; command: string; output: string }
     | { status: 'pending_approval'; approvalId: string; command: string }
   > {
+    const pending = this.requestApproval(command, opts)
+    if (pending !== undefined) return pending
+    const result = await this.executor.send(command, { origin: 'agent', actor: opts.actor, ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) })
+    return { status: result.timedOut ? 'timeout' : 'ok', cmdId: result.cmdId, command, output: result.lines.map((l) => l.text).join('\n') }
+  }
+
+  /** 长任务异步下发：立即返回 cmdId，用 waitCommand/cancelCommand 跟踪与中断。 */
+  async startCommand(
+    command: string,
+    opts: { actor: Actor; timeoutMs?: number },
+  ): Promise<
+    | { status: 'running'; cmdId: string; command: string }
+    | { status: 'pending_approval'; approvalId: string; command: string }
+  > {
+    const pending = this.requestApproval(command, opts)
+    if (pending !== undefined) return pending
+    const { cmdId } = this.executor.start(command, { origin: 'agent', actor: opts.actor, ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) })
+    return { status: 'running', cmdId, command }
+  }
+
+  waitCommand(cmdId: string, timeoutMs?: number): Promise<CommandTaskSnapshot | undefined> {
+    return this.executor.wait(cmdId, timeoutMs)
+  }
+
+  getCommand(cmdId: string): CommandTaskSnapshot | undefined {
+    return this.executor.snapshot(cmdId)
+  }
+
+  cancelCommand(cmdId: string): boolean {
+    return this.executor.cancel(cmdId)
+  }
+
+  private requestApproval(
+    command: string,
+    opts: { actor: Actor; timeoutMs?: number },
+  ): { status: 'pending_approval'; approvalId: string; command: string } | undefined {
     const decision = this.policy.check(command)
     if (decision === 'deny') {
       this.o.bus.emit({ type: 'transport.error', traceId: this.id, sessionId: this.id, code: 'E_POLICY_DENY', message: `命令被策略拒绝：${command}` })
       throw Object.assign(new Error(`命令被策略拒绝：${command}`), { code: 'E_POLICY_DENY' })
     }
-    if (decision === 'confirm') {
-      const { approvalId, result } = this.approvals.request(
-        {
-          sessionId: this.id,
-          actor: opts.actor,
-          command,
-          reason: 'dangerous-command',
-          ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
-        },
-        (r) => {
-          this.o.bus.emit({ type: 'command.pending_approval', traceId: r.approvalId, sessionId: this.id, approvalId: r.approvalId, command, actor: opts.actor, reason: r.reason, expiresAt: r.expiresAt, t: r.createdAt })
-        },
-      )
-      void result.then((status) => {
-        if (status === 'approved') {
-          this.o.bus.emit({ type: 'command.approved', traceId: approvalId, sessionId: this.id, approvalId, command, actor: opts.actor, t: this.nowMs() })
-          void this.executor.send(command, { origin: 'agent', actor: opts.actor })
-        } else {
-          this.o.bus.emit({ type: 'command.rejected', traceId: approvalId, sessionId: this.id, approvalId, command, actor: opts.actor, reason: status, t: this.nowMs() })
-        }
-      })
-      return { status: 'pending_approval', approvalId, command }
-    }
-    const result = await this.executor.send(command, { origin: 'agent', actor: opts.actor, ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) })
-    return { status: result.timedOut ? 'timeout' : 'ok', cmdId: result.cmdId, command, output: result.lines.map((l) => l.text).join('\n') }
+    if (decision !== 'confirm') return undefined
+    const { approvalId, result } = this.approvals.request(
+      {
+        sessionId: this.id,
+        actor: opts.actor,
+        command,
+        reason: 'dangerous-command',
+        ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+      },
+      (r) => {
+        this.o.bus.emit({ type: 'command.pending_approval', traceId: r.approvalId, sessionId: this.id, approvalId: r.approvalId, command, actor: opts.actor, reason: r.reason, expiresAt: r.expiresAt, t: r.createdAt })
+      },
+    )
+    void result.then((status) => {
+      if (status === 'approved') {
+        this.o.bus.emit({ type: 'command.approved', traceId: approvalId, sessionId: this.id, approvalId, command, actor: opts.actor, t: this.nowMs() })
+        void this.executor.start(command, { origin: 'agent', actor: opts.actor, ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) })
+      } else {
+        this.o.bus.emit({ type: 'command.rejected', traceId: approvalId, sessionId: this.id, approvalId, command, actor: opts.actor, reason: status, t: this.nowMs() })
+      }
+    })
+    return { status: 'pending_approval', approvalId, command }
   }
 
   /** 人类审批入口（UI / MCP 共用）。 */

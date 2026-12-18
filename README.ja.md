@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | [English](README.md) | **日本語** | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm は AI ネイティブなデスクトップ端末です。SSH / Telnet / シリアルコンソール / ローカルシェル / FTP / SFTP に対応し、**MCP（Model Context Protocol）サーバー**を内蔵しているため、人と AI エージェントが同じ端末セッションで協働できます。セッションの記録・再生、レポート出力、構文ハイライトプラグイン、エンジニアリング活動グラフも備えています。
+CoTerm は AI ネイティブなデスクトップ端末です。SSH / Telnet / シリアルコンソール / ローカルシェル / FTP / SFTP に対応し、**MCP（Model Context Protocol）サーバー**を内蔵しているため、人と AI エージェントが同じ端末セッションで協働できます。セッションの記録・再生、レポート出力、構文ハイライトプラグイン、操作意図、軌跡とエンジニアリング活動グラフも備えています。
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="AI 活動パネル付き CoTerm 端末" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="CoTerm 端末" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="CoTerm 軌跡タイムライン" width="49%">
 </p>
 
 ## 機能
@@ -28,8 +31,8 @@ CoTerm は AI ネイティブなデスクトップ端末です。SSH / Telnet / 
 - **デバイス認識**：ZTE ZXR10 / Huawei VRP / 汎用デバイスのプロンプトを自動判別し、ページングを自動停止。デバイスのエコーと文字コード（UTF-8 / GBK / Big5）にも対応します。
 - **端末操作**：タブと分割ペイン、xterm.js レンダリング、行番号とタイムスタンプ、検索、代替画面、再接続、CJK と字形フォールバック。
 - **セッション記録・再生**：生バイトストリームと構造化トランスクリプトを保存し、履歴セッションを読み取り専用で再生。PNG / PDF / HTML レポートを出力できます。
-- **AI ネイティブ（MCP）**：メインプロセスにローカル MCP サーバーを内蔵（`127.0.0.1` のみ、Bearer トークン）。18 個の `coterm_*` ツールを提供し、AI が開いたセッションは CoTerm ウィンドウに同期表示されます。危険なコマンドは人の承認が必要です。
-- **エンジニアリング活動グラフ**：端末セッション / コマンド / ファイル / 承認 / 意図を Git・Dagu・PostgreSQL のデータソースと統合し、スイムレーンとグラフで表示します。
+- **AI ネイティブ（MCP）**：メインプロセスにローカル MCP サーバーを内蔵（`127.0.0.1` のみ、Bearer トークン）。22 個の `coterm_*` ツールを提供し、セッションの並列起動、最大 200 ウィンドウへの一括コマンド、長時間コマンドの非同期実行、操作意図・Agent 名の表示、人の承認と監査ログに対応します。AI が開いたセッションは CoTerm ウィンドウに同期表示されます。
+- **軌跡とエンジニアリング活動グラフ**：タイムライン / グラフ / サマリーの 3 ビューで、セッション・コマンド・ファイル・承認・意図を Git・Dagu・PostgreSQL のデータソースと統合します。
 - **プラグインとハイライト**：ネイティブのハイライトプラグイン、Tabby ルールのインポートに対応。プラグインは独立したホストプロセスで分離実行されます。
 
 ## リポジトリ構成

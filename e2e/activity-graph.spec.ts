@@ -49,7 +49,10 @@ test('工程活动图谱：多会话泳道 / 意图 / 节点关系 / 详情', as
     await win.keyboard.type('echo SECOND_LANE\r')
     await win.waitForTimeout(600)
 
-    await win.getByTestId('activity-toggle').click()
+    await win.getByTestId('trajectory-toggle').click()
+    await expect(win.getByTestId('trajectory-panel')).toBeVisible({ timeout: 10_000 })
+    await win.getByTestId('trajectory-view-graph').click()
+    await expect(win.getByTestId('trajectory-graph')).toBeVisible({ timeout: 10_000 })
     await expect(win.getByTestId('activity-view')).toBeVisible({ timeout: 10_000 })
     // 新视图切换控件与统计/图例
     await expect(win.getByTestId('activity-view-switch')).toBeVisible()
@@ -63,7 +66,7 @@ test('工程活动图谱：多会话泳道 / 意图 / 节点关系 / 详情', as
     await expect.poll(async () => win.getByTestId('intent-chip').count(), { timeout: 10_000 }).toBeGreaterThan(0)
 
     // 点选活动项 → 详情含 时间/操作者/上下文/操作
-    await win.getByTestId('swimlane-item').first().click()
+    await win.getByTestId('swimlane-item').first().click({ force: true })
     const detail = win.getByTestId('activity-detail')
     await expect(detail).toContainText('操作者')
     await expect(detail).toContainText('上下文')

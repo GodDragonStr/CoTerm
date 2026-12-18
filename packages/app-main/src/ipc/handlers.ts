@@ -3,7 +3,7 @@ import type { DeviceProfile } from '@coterm/core/device/profile'
 import type { PreflightResult } from '@coterm/core/platform/preflight'
 import type { EventBus } from '@coterm/core/obs/events'
 import type { Metrics } from '@coterm/core/obs/metrics'
-import type { HighlightSpan, TranscriptLine, TransportState } from '@coterm/core/transcript/types'
+import type { Actor, HighlightSpan, TranscriptLine, TransportState } from '@coterm/core/transcript/types'
 import { TelnetTransport } from '@coterm/transport-telnet'
 import { SshTransport } from '@coterm/transport-ssh'
 import type { FileEntry, SftpSession } from '@coterm/transport-ssh'
@@ -21,8 +21,9 @@ import { DeviceSession, type TransportLike } from '../session.js'
 import { homedir } from 'node:os'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { ConnectRequest, CotermApi, ExternalSessionInfo, FileConnRequest } from './contract.js'
-import type { AgentBridge, ApprovalInfo } from '../mcp/bridge.js'
+import { windowIdOf, type AiActivity, type ConnectRequest, type CotermApi, type ExternalSessionInfo, type FileConnRequest, type TerminalWindowInfo } from './contract.js'
+import type { AgentBridge, AgentSessionInfo, ApprovalInfo } from '../mcp/bridge.js'
+import { normalizeIntent } from '../mcp/intent.js'
 
 export interface HandlerDeps {
   bus: EventBus
@@ -32,9 +33,11 @@ export interface HandlerDeps {
   createTransport?: (o: {
     bus: EventBus
     profile: DeviceProfile
-    protocol?: 'telnet' | 'ssh' | 'serial'
+    protocol?: 'telnet' | 'ssh' | 'serial' | 'local'
     allowLegacyAlgorithms?: boolean
     sessionId?: string
+    shell?: string
+    cwd?: string
   }) => TransportLike
   now?: () => number
   /** 连接后跑能力探测（关分页/宽度/时钟）。测试可注入空实现避免真等超时。 */
@@ -66,6 +69,8 @@ export interface HandlerDeps {
     partial?: (sessionId: string, text: string, spans: HighlightSpan[]) => void
     /** Agent 通过 MCP 新建的会话：通知渲染层打开实时可见的终端标签页。 */
     externalSession?: (info: ExternalSessionInfo) => void
+    /** AI 非命令操作活动（打开/连接/断开/调尺寸/审批等）。 */
+    aiActivity?: (activity: AiActivity) => void
   }
 }
 
@@ -163,8 +168,10 @@ async function readChainSession(index: FileSessionIndex, sessionId: string): Pro
  * 这里只做编排，不含业务逻辑：所有设备写入都经 `DeviceSession`→`CommandExecutor`，
  * 保证审计与事件流不会因为"走了另一条路"而漏记。
  */
-export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBridge } {
+export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBridge; windowInfo(sessionId: string): TerminalWindowInfo | undefined } {
   const sessions = new Map<string, DeviceSession>()
+  /** 已连接终端窗口的展示信息（标题可重复，windowId 唯一用于 AI/MCP 标识）。 */
+  const windowInfoById = new Map<string, TerminalWindowInfo>()
   const sessionDirOf = new Map<string, string>()
   const pastes = new Map<string, PasteController>()
   const fileCache = new Map<string, SftpSession>()
@@ -207,7 +214,10 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         : o.protocol === 'serial'
           ? new SerialTransport({ bus: o.bus, ...(o.sessionId === undefined ? {} : { sessionId: o.sessionId }) })
           : o.protocol === 'local'
-            ? new LocalShellTransport()
+            ? new LocalShellTransport({
+                ...(o.shell === undefined || o.shell === '' ? {} : { shell: o.shell }),
+                ...(o.cwd === undefined || o.cwd === '' ? {} : { cwd: o.cwd }),
+              })
             : new TelnetTransport({ bus: o.bus, profile: o.profile, sessionId: o.sessionId })) as unknown as TransportLike)
 
   function requirePreflight(): void {
@@ -217,15 +227,39 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
     throw new Error(`缺少系统依赖库：${r.missing.join('、')}。请安装后再试`)
   }
 
+  const windowTitleOf = (req: ConnectRequest, savedName?: string): string => {
+    const explicit = req.title?.trim()
+    if (explicit !== undefined && explicit !== '') return explicit
+    if (savedName !== undefined && savedName !== '') return savedName
+    if (req.protocol === 'local') return '本地终端'
+    return `${req.user}@${req.host}:${req.port}`
+  }
+  const registerWindow = (sessionId: string, req: ConnectRequest, title: string): TerminalWindowInfo => {
+    const info: TerminalWindowInfo = {
+      sessionId,
+      windowId: windowIdOf(sessionId),
+      title,
+      ...(req.deviceId === undefined || req.deviceId === '' ? {} : { deviceId: req.deviceId }),
+      protocol: req.protocol,
+      host: req.host,
+      port: req.port,
+      user: req.user,
+    }
+    windowInfoById.set(sessionId, info)
+    return info
+  }
+
   const api: CotermApi = {
     async connect(input: ConnectRequest): Promise<{ sessionId: string; profileId: string; sessionDir?: string }> {
       requirePreflight()
       // 按会话库连接：参数与密码以库为准（密码在主进程解密，渲染层拿不到明文）。
       // 旧实现在这里漏掉了这段，导致 sessionId 被忽略、密码为空 → 登录超时。
       let req = input
+      let savedName: string | undefined
       if (input.sessionId !== undefined && input.sessionId !== '') {
         const rec = await store().get(input.sessionId)
         if (rec === undefined) throw new Error('会话不存在或已被删除，请在列表中重新创建')
+        if (rec.name !== '') savedName = rec.name
         const saved = await store().passwordOf(rec.id)
         req = {
           ...input,
@@ -240,6 +274,8 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
           allowLegacyAlgorithms: rec.options.allowLegacy,
           charset: rec.options.charset,
           ...(rec.options.privateKeyPath === undefined ? {} : { privateKeyPath: rec.options.privateKeyPath }),
+          ...(rec.options.localShell === undefined || rec.options.localShell === '' ? {} : { shell: rec.options.localShell }),
+          ...(rec.options.localCwd === undefined || rec.options.localCwd === '' ? {} : { cwd: rec.options.localCwd }),
           ...(rec.rememberPassword && saved === undefined ? {} : {}),
         }
       }
@@ -252,6 +288,8 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         protocol: req.protocol,
         allowLegacyAlgorithms: req.allowLegacyAlgorithms === true,
         sessionId,
+        ...(req.shell === undefined || req.shell === '' ? {} : { shell: req.shell }),
+        ...(req.cwd === undefined || req.cwd === '' ? {} : { cwd: req.cwd }),
       })
       const dataDir = deps.sessionsDir ?? dataDirOf()
       let chainMeta: { continuedFrom: string; rootSessionId: string; segmentIndex: number } | undefined
@@ -328,6 +366,7 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
           privateKey = await readFile(req.privateKeyPath)
         } catch (err) {
           sessions.delete(session.id)
+          windowInfoById.delete(session.id)
           await session.dispose()
           throw new Error(`读取私钥失败：${(err as Error).message}`)
         }
@@ -344,9 +383,11 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         })
       } catch (err) {
         sessions.delete(session.id)
+        windowInfoById.delete(session.id)
         await session.dispose()
         throw err
       }
+      registerWindow(session.id, req, windowTitleOf(req, savedName))
       // 不自动向设备发送任何终端命令（不做分页关闭/时钟/宽度探测）；连接后只做被动识别与用户输入
       deps.bus.emit({
         type: 'session.started',
@@ -354,6 +395,9 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         sessionId: session.id,
         deviceId: req.deviceId,
         protocol: req.protocol,
+        ...(req.host === undefined || req.host === '' ? {} : { host: req.host }),
+        ...(req.port === undefined || req.port === 0 ? {} : { port: req.port }),
+        ...(req.user === undefined || req.user === '' ? {} : { user: req.user }),
         t: Date.now(),
       })
       // 连接成功：写入会话库的"记忆"（次数/时间）
@@ -379,6 +423,7 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
       const session = sessions.get(sessionId)
       if (session === undefined) return
       sessions.delete(sessionId)
+      windowInfoById.delete(sessionId)
       fileCache.get(sessionId)?.close()
       fileCache.delete(sessionId)
       deps.bus.emit({ type: 'session.closed', traceId: sessionId, sessionId, reason: 'user', t: Date.now() })
@@ -745,9 +790,42 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
     deps.sink?.externalSession?.(info)
   }
 
+  const reportAiOperation = (actor: Actor | undefined, op: string, sessionId: string, windowTitle?: string): void => {
+    if (actor?.kind !== 'ai') return
+    const title = windowTitle ?? windowInfoById.get(sessionId)?.title
+    deps.sink?.aiActivity?.({
+      kind: 'operation',
+      op,
+      intent: normalizeIntent(actor.intent) ?? op,
+      ...(actor.name === undefined ? {} : { name: actor.name }),
+      sessionId,
+      windowId: windowIdOf(sessionId),
+      ...(title === undefined ? {} : { windowTitle: title }),
+      status: 'ok',
+      t: deps.now?.() ?? Date.now(),
+    })
+  }
+
   const agent: AgentBridge = {
-    async listSessions(): Promise<Array<{ sessionId: string; profileId: string }>> {
-      return [...sessions.values()].map((s) => ({ sessionId: s.id, profileId: s.deviceProfile.id }))
+    async listSessions(): Promise<AgentSessionInfo[]> {
+      return [...sessions.values()].map((s) => {
+        const info = windowInfoById.get(s.id)
+        return {
+          sessionId: s.id,
+          profileId: s.deviceProfile.id,
+          windowId: windowIdOf(s.id),
+          ...(info === undefined
+            ? {}
+            : {
+                title: info.title,
+                ...(info.deviceId === undefined ? {} : { deviceId: info.deviceId }),
+                protocol: info.protocol,
+                host: info.host,
+                port: info.port,
+                user: info.user,
+              }),
+        }
+      })
     },
     async listDevices() {
       return (await store().list()).map((s) => ({
@@ -761,7 +839,6 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
       }))
     },
     async openSession(selector, actor, continuedFrom) {
-      void actor
       const byId = selector.id !== undefined && selector.id !== '' ? selector.id : undefined
       const byName = selector.name !== undefined && selector.name.trim() !== '' ? selector.name.trim() : undefined
       if (byId === undefined && byName === undefined) throw new Error('需要 name 或 deviceId 之一')
@@ -782,9 +859,11 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
       if (rec.protocol !== 'local' && saved === undefined && rec.options.privateKeyPath === undefined) {
         throw new Error(`已保存会话「${rec.name !== '' ? rec.name : rec.id}」未保存密码或私钥，请先在 CoTerm 中打开并启用记住密码`)
       }
+      const title = rec.name !== '' ? rec.name : rec.protocol === 'local' ? '本地终端' : `${rec.user}@${rec.host}:${rec.port}`
       const { sessionId, profileId } = await api.connect({
         deviceId: rec.id,
         sessionId: rec.id,
+        title,
         protocol: rec.protocol,
         host: rec.host,
         port: rec.port,
@@ -792,10 +871,11 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         password: '',
         ...(continuedFrom === undefined || continuedFrom === '' ? {} : { continuedFrom }),
       })
-      const title = rec.name !== '' ? rec.name : rec.protocol === 'local' ? '本地终端' : `${rec.user}@${rec.host}:${rec.port}`
+      const windowId = windowIdOf(sessionId)
       const protocol = rec.protocol
       notifyExternalSession({
         sessionId,
+        windowId,
         profileId,
         title,
         deviceId: rec.id,
@@ -805,10 +885,10 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         user: rec.user,
         source: 'agent',
       })
-      return { sessionId, profileId, title, deviceId: rec.id, protocol, host: rec.host, port: rec.port, user: rec.user }
+      reportAiOperation(actor, '打开会话', sessionId, title)
+      return { sessionId, windowId, profileId, title, deviceId: rec.id, protocol, host: rec.host, port: rec.port, user: rec.user }
     },
     async connect(req, actor) {
-      void actor
       const { sessionId, profileId } = await api.connect(req)
       let savedName: string | undefined
       if (req.sessionId !== undefined && req.sessionId !== '') {
@@ -825,9 +905,11 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
           : req.deviceId !== '' && req.deviceId !== req.host
             ? req.deviceId
             : `${req.user}@${req.host}:${req.port}`
-      const title = savedName ?? fallbackTitle
+      const title = req.title?.trim() !== undefined && req.title?.trim() !== '' ? req.title!.trim() : (savedName ?? fallbackTitle)
+      registerWindow(sessionId, req, title)
       notifyExternalSession({
         sessionId,
+        windowId: windowIdOf(sessionId),
         profileId,
         title,
         ...(req.sessionId === undefined || req.sessionId === '' ? {} : { deviceId: req.sessionId }),
@@ -837,25 +919,48 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
         user: req.user,
         source: 'agent',
       })
-      return { sessionId, profileId }
+      reportAiOperation(actor, '连接终端', sessionId, title)
+      return { sessionId, profileId, windowId: windowIdOf(sessionId) }
     },
     async sendCommand(sessionId, command, actor, timeoutMs) {
       const session = sessions.get(sessionId)
       if (session === undefined) throw new Error(`会话不存在：${sessionId}`)
       return session.sendCommand(command, { actor, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
     },
+    async startCommand(sessionId, command, actor, timeoutMs) {
+      const session = sessions.get(sessionId)
+      if (session === undefined) throw new Error(`会话不存在：${sessionId}`)
+      return session.startCommand(command, { actor, ...(timeoutMs === undefined ? {} : { timeoutMs }) })
+    },
+    async waitCommand(sessionId, cmdId, timeoutMs) {
+      const session = sessions.get(sessionId)
+      if (session === undefined) throw new Error(`会话不存在：${sessionId}`)
+      return session.waitCommand(cmdId, timeoutMs)
+    },
+    async cancelCommand(sessionId, cmdId, actor) {
+      const session = sessions.get(sessionId)
+      if (session === undefined) throw new Error(`会话不存在：${sessionId}`)
+      const cancelled = await session.cancelCommand(cmdId)
+      if (cancelled) reportAiOperation(actor, '取消命令', sessionId)
+      return cancelled
+    },
     async readLines(sessionId, sinceN) {
       return sessions.get(sessionId)?.recentLines(sinceN) ?? []
     },
-    async resize(sessionId, cols, rows) {
+    async resize(sessionId, cols, rows, actor) {
       await api.resize(sessionId, cols, rows)
+      reportAiOperation(actor, `调整窗口 ${cols}×${rows}`, sessionId)
     },
-    async disconnect(sessionId) {
+    async disconnect(sessionId, actor) {
+      const title = windowInfoById.get(sessionId)?.title
       await api.disconnect(sessionId)
+      reportAiOperation(actor, '断开终端', sessionId, title)
     },
-    resolveApproval(approvalId, decision) {
+    resolveApproval(approvalId, decision, actor) {
       for (const session of sessions.values()) {
-        if (session.resolveApproval(approvalId, decision)) return true
+        if (!session.resolveApproval(approvalId, decision)) continue
+        reportAiOperation(actor, decision === 'approve' ? '批准危险命令' : '拒绝危险命令', session.id)
+        return true
       }
       return false
     },
@@ -863,12 +968,22 @@ export function createHandlers(deps: HandlerDeps): CotermApi & { agent: AgentBri
       const out: ApprovalInfo[] = []
       for (const session of sessions.values()) {
         for (const r of session.listApprovals()) {
-          out.push({ approvalId: r.approvalId, sessionId: r.sessionId, command: r.command, actor: r.actor, reason: r.reason, expiresAt: r.expiresAt })
+          const info = windowInfoById.get(r.sessionId)
+          out.push({
+            approvalId: r.approvalId,
+            sessionId: r.sessionId,
+            windowId: windowIdOf(r.sessionId),
+            ...(info === undefined ? {} : { windowTitle: info.title }),
+            command: r.command,
+            actor: r.actor,
+            reason: r.reason,
+            expiresAt: r.expiresAt,
+          })
         }
       }
       return out
     },
   }
 
-  return { ...api, agent }
+  return { ...api, agent, windowInfo: (sessionId: string) => windowInfoById.get(sessionId) }
 }

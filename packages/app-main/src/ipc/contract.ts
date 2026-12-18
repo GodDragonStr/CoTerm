@@ -6,6 +6,22 @@ import type { PluginInfo } from '../plugins.js'
 import type { Session, SessionInput } from '../store/sessions.js'
 import type { SessionContent, SessionSummary } from '@coterm/record'
 
+/** 终端窗口的稳定短标识（会话名可重复，窗口标识用于精确区分并可直接作为 MCP windowId）。 */
+export function windowIdOf(sessionId: string): string {
+  return sessionId === '' ? '' : `W-${sessionId.slice(0, 8)}`
+}
+
+export interface TerminalWindowInfo {
+  sessionId: string
+  windowId: string
+  title: string
+  deviceId?: string
+  protocol: 'telnet' | 'ssh' | 'serial' | 'local'
+  host: string
+  port: number
+  user: string
+}
+
 /** 独立文件连接（FTP）：连接后打开文件浏览器，不建终端会话。 */
 export interface FileConnRequest {
   protocol: 'ftp'
@@ -19,6 +35,8 @@ export interface FileConnRequest {
 
 export interface ConnectRequest {
   deviceId: string
+  /** 展示标题（用于窗口标识/活动记录）；缺省按会话名或 user@host:port 生成。 */
+  title?: string
   protocol: 'telnet' | 'ssh' | 'serial' | 'local'
   host: string
   port: number
@@ -45,12 +63,18 @@ export interface ConnectRequest {
   privateKeyPath?: string
   /** SSH 私钥口令（仅本次连接使用，不落盘）。 */
   passphrase?: string
+  /** 本地终端：shell 可执行文件（空=自动选择）。 */
+  shell?: string
+  /** 本地终端：工作目录（空=用户主目录）。 */
+  cwd?: string
 }
 
 /** 待人工确认的危险命令（AI/Agent 下发时挂起）。 */
 export interface PendingApproval {
   approvalId: string
   sessionId: string
+  windowId?: string
+  windowTitle?: string
   command: string
   actor: Actor
   reason: string
@@ -59,15 +83,29 @@ export interface PendingApproval {
 
 /** AI/Agent 操作活动（终端 UI 展示用）。 */
 export interface AiActivity {
-  sessionId: string
-  command: string
+  /** 缺省 command；operation 表示打开/连接/断开等非命令操作。 */
+  kind?: 'command' | 'operation'
+  sessionId?: string
+  windowId?: string
+  windowTitle?: string
+  command?: string
+  /** 非命令操作的简短动作名（如“打开会话”）。 */
+  op?: string
+  /** Agent 本次操作意图（简短精炼）。 */
+  intent?: string
+  cmdId?: string
   name?: string
+  status?: 'running' | 'ok' | 'timeout' | 'cancelled' | 'error'
+  elapsedMs?: number
+  lineCount?: number
+  lastLine?: string
   t: number
 }
 
 /** Agent 在主进程创建的会话：通知渲染层打开实时可见的终端标签页。 */
 export interface ExternalSessionInfo {
   sessionId: string
+  windowId?: string
   profileId: string
   title: string
   /** 已保存会话库记录 id（仅当会话来自已保存设备时存在）。 */
@@ -145,6 +183,8 @@ export interface CotermApi {
   deleteSession(sessionId: string): Promise<boolean>
   /** 构建信息（用于确认"当前运行的到底是哪个构建"）。 */
   buildInfo(): Promise<{ builtAt: string; version: string }>
+  /** 系统密钥环是否可用（决定密码保存方式提示）。 */
+  secureStorage?(): Promise<boolean>
   /** 最近 4KB 原始字节（诊断用，用于定位设备回显异常）。 */
   diagnoseRaw(sessionId: string): Promise<{ bytes: Uint8Array; seq: number }>
   /** 订阅前已收到的原始字节（banner/MOTD），供 VT 解释器完整重放。 */
@@ -166,6 +206,8 @@ export interface CotermApi {
   onApprovalResolved(cb: (approvalId: string) => void): () => void
   /** AI/Agent 操作活动流（终端 UI 展示）。 */
   onAiActivity(cb: (a: AiActivity) => void): () => void
+  /** 取消 AI/Agent 下发的运行中命令。 */
+  cancelCommand?(sessionId: string, cmdId: string): Promise<boolean>
   /** Agent 新建了会话：渲染层打开终端标签页，供人类实时观察 AI 操作。 */
   onExternalSession?(cb: (s: ExternalSessionInfo) => void): () => void
   /** 文件传输进度（上传/下载）。 */
@@ -224,7 +266,7 @@ export interface CotermApi {
   /** 轨迹：查询（按设备/时间/类型/关键字）。 */
   queryTrajectory?(q: TrajectoryQuery): Promise<TrajectoryEvent[]>
   /** 轨迹：摘要统计。 */
-  summaryTrajectory?(q?: { deviceId?: string }): Promise<TrajectorySummary>
+  summaryTrajectory?(q?: TrajectoryQuery): Promise<TrajectorySummary>
   /** 活动图谱：节点 + 关系 + 意图。 */
   activityGraph?(q: TrajectoryQuery): Promise<ActivityGraph>
   /** 活动图谱：多会话泳道。 */
@@ -278,12 +320,14 @@ export const IPC = {
   replayRaw: 'coterm:replay-raw',
   diagnoseRaw: 'coterm:diagnose-raw',
   buildInfo: 'coterm:build-info',
+  secureStorage: 'coterm:secure-storage',
   state: 'coterm:state',
   listApprovals: 'coterm:list-approvals',
   resolveApproval: 'coterm:resolve-approval',
   approval: 'coterm:approval',
   approvalResolved: 'coterm:approval-resolved',
   aiActivity: 'coterm:ai-activity',
+  cancelCommand: 'coterm:cancel-command',
   externalSession: 'coterm:external-session',
   fileProgress: 'coterm:file-progress',
   menuAction: 'coterm:menu-action',

@@ -14,6 +14,8 @@ export interface XtermTerminalProps {
   sessionId: string
   /** 窗格 id（分屏/拖拽后用于定位复制粘贴）。 */
   paneId?: string
+  /** 是否为当前可见标签：隐藏标签保持挂载但不参与布局/测试可见性。 */
+  active?: boolean
   onData: (data: string) => void
   onResize: (cols: number, rows: number) => void
   /** 大段粘贴走分块通道（可中断），单行粘贴直接透传。 */
@@ -37,10 +39,11 @@ interface GutterRow {
  * 行号/时间戳是 CoTerm 的差异点：用一条与 xterm 行高对齐的侧栏，
  * 把缓冲区里的**逻辑行**（非折行续行）映射到会话记录里的行号与到达时间。
  */
-export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText, fontSize = 13 }: XtermTerminalProps): JSX.Element {
+export function XtermTerminal({ sessionId, paneId, active = true, onData, onResize, onPasteText, fontSize = 13 }: XtermTerminalProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
+  const doFitRef = useRef<() => void>(() => undefined)
   const linesRef = useRef<TranscriptLine[]>([])
   const lastNRef = useRef(0)
   const [gutter, setGutter] = useState<GutterRow[]>([])
@@ -289,6 +292,7 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
   const rebuildGutter = useCallback((): void => {
     const term = termRef.current
     if (term === null) return
+    if (hostRef.current === null || hostRef.current.clientWidth < 80 || hostRef.current.clientHeight < 80) return
     const buffer = term.buffer.active
     // 备用屏（screen -x / vim / less 等全屏程序）：流式行号与可视行不再对应，
     // 强行映射只会错位。此模式下不显示行号/时间戳，退出后自动恢复。
@@ -498,14 +502,13 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
       }
       return true
     })
-    // 调试钩子：E2E 用它读取真实缓冲区（渲染层是 canvas/DOM 混合，innerText 不可靠）
-    ;(window as unknown as { __cotermTerm?: Terminal }).__cotermTerm = term
     fitRef.current = fit
     let lastCols = 0
     let lastRows = 0
     let fitTimer: ReturnType<typeof setTimeout> | undefined
     const doFit = (): void => {
       fitTimer = undefined
+      if (host.clientWidth < 80 || host.clientHeight < 80) return
       try {
         fit.fit()
       } catch {
@@ -535,10 +538,12 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
     }
     const refit = (): void => {
       if (fitTimer !== undefined) return
+      if (host.clientWidth < 80 || host.clientHeight < 80) return
       fitTimer = setTimeout(() => {
         requestAnimationFrame(doFit)
       }, 80)
     }
+    doFitRef.current = doFit
     let tries = 0
     const tryFit = (): void => {
       tries += 1
@@ -603,11 +608,24 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
       clearedRef.current = false
       term.dispose()
       termRef.current = null
+      doFitRef.current = () => undefined
       sizedRef.current = false
       readyRef.current = false
       queueRef.current = []
     }
   }, [fontSize, rebuildGutter])
+
+  useEffect(() => {
+    if (!active) return
+    const term = termRef.current
+    if (term === null) return
+    ;(window as unknown as { __cotermTerm?: Terminal }).__cotermTerm = term
+    const raf = requestAnimationFrame(() => {
+      doFitRef.current()
+      if (term.rows > 0) term.refresh(0, term.rows - 1)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [active, fontSize])
 
   /** 行索引只用于 gutter 的行号/时间戳映射，不参与屏幕绘制。 */
   const indexLines = useCallback(
@@ -773,7 +791,7 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
 
   return (
     <div
-      data-testid="line-terminal"
+      data-testid={active ? 'line-terminal' : undefined}
       onWheel={(e) => {
         const term = termRef.current
         if (term === null) return
@@ -801,7 +819,7 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
     >
       <div
         ref={gutterRef}
-        data-testid="gutter"
+        data-testid={active ? 'gutter' : undefined}
         aria-hidden="true"
         onWheel={(e) => {
           const term = termRef.current
@@ -822,7 +840,7 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
       >
         <div style={{ height: gutterTopH }} />
         {gutterRows.map((g) => (
-          <div key={g.bufferY} data-testid="gutter-cell" data-gutter-n={g.n === null ? '' : String(g.n)} data-ai={g.ai ? '1' : ''} title={g.ai ? 'AI 下发的命令' : undefined} style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingRight: 8, gap: 6, height: rowHeight }}>
+          <div key={g.bufferY} data-testid={active ? 'gutter-cell' : undefined} data-gutter-n={g.n === null ? '' : String(g.n)} data-ai={g.ai ? '1' : ''} title={g.ai ? 'AI 下发的命令' : undefined} style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingRight: 8, gap: 6, height: rowHeight }}>
             <span style={{ width: 76, flex: '0 0 76px', textAlign: 'right', fontWeight: g.ai ? 700 : 400, color: g.ai ? '#c678dd' : g.n === null ? T.color.textFaint : '#6d7987', fontVariantNumeric: 'tabular-nums', overflow: 'hidden' }}>{g.n ?? ''}</span>
             <span style={{ width: 56, flex: '0 0 56px', textAlign: 'right', color: T.color.textFaint, fontVariantNumeric: 'tabular-nums' }}>{g.t === null ? '' : new Date(g.t).toTimeString().slice(0, 8)}</span>
           </div>
@@ -905,7 +923,7 @@ export function XtermTerminal({ sessionId, paneId, onData, onResize, onPasteText
       </div>
       <div
         ref={hostRef}
-        data-testid="screen"
+        data-testid={active ? 'screen' : undefined}
         data-cols={cols}
         style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', position: 'relative', padding: 4 }}
       />

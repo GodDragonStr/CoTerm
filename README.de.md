@@ -13,11 +13,14 @@
 
 [简体中文](README.zh-CN.md) | [English](README.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | **Deutsch** | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md)
 
-CoTerm ist ein KI-natives Desktop-Terminal. Es unterstützt SSH / Telnet / serielle Konsole / lokale Shell / FTP / SFTP und enthält einen integrierten **MCP-Server (Model Context Protocol)**, sodass Menschen und KI-Agenten in derselben Terminal-Sitzung zusammenarbeiten können. Hinzu kommen Sitzungsaufzeichnung und -wiedergabe, Berichtsexport, Syntax-Highlighting-Plugins und ein Graph der Engineering-Aktivitäten.
+CoTerm ist ein KI-natives Desktop-Terminal. Es unterstützt SSH / Telnet / serielle Konsole / lokale Shell / FTP / SFTP und enthält einen integrierten **MCP-Server (Model Context Protocol)**, sodass Menschen und KI-Agenten in derselben Terminal-Sitzung zusammenarbeiten können. Hinzu kommen Sitzungsaufzeichnung und -wiedergabe, Berichtsexport, Syntax-Highlighting-Plugins, Betriebsabsichten und eine Trajektorie-/Aktivitätsansicht.
 
 <p align="center">
-  <img src="docs/img/v3-terminal.png" alt="CoTerm terminal" width="49%">
-  <img src="docs/img/v3-list.png" alt="CoTerm sessions" width="49%">
+  <img src="docs/img/coterm-ai-panel.png" alt="CoTerm-Terminal mit KI-Aktivitätsbereich" width="100%">
+</p>
+<p align="center">
+  <img src="docs/img/coterm-terminal.png" alt="CoTerm-Terminal" width="49%">
+  <img src="docs/img/coterm-trajectory.png" alt="CoTerm-Trajektorien-Timeline" width="49%">
 </p>
 
 ## Funktionen
@@ -28,8 +31,8 @@ CoTerm ist ein KI-natives Desktop-Terminal. Es unterstützt SSH / Telnet / serie
 - **Geräteerkennung**: erkennt Prompts von ZTE ZXR10 / Huawei VRP / generischen Geräten automatisch, deaktiviert Paging und behandelt Geräte-Echo sowie Zeichensätze (UTF-8 / GBK / Big5).
 - **Terminal-Erlebnis**: Tabs und geteilte Ansichten, xterm.js-Darstellung, Zeilennummern und Zeitstempel, Suche, Alternate Screen, Wiederverbindung, CJK-Unterstützung und Glyphen-Fallback.
 - **Sitzungsaufzeichnung & -wiedergabe**: Rohbytes + strukturiertes Transkript werden gespeichert, frühere Sitzungen schreibgeschützt wiedergegeben und als PNG- / PDF- / HTML-Bericht exportiert.
-- **KI-nativ (MCP)**: lokaler MCP-Server im Hauptprozess (nur `127.0.0.1`, Bearer-Token) mit 18 `coterm_*`-Werkzeugen; von einer KI geöffnete Sitzungen erscheinen im CoTerm-Fenster, gefährliche Befehle erfordern menschliche Freigabe.
-- **Engineering-Aktivitätsgraph**: aggregiert Terminal-Sitzungen / Befehle / Dateien / Freigaben / Absichten mit Git-, Dagu- und PostgreSQL-Quellen zu Swimlanes und Graphen.
+- **KI-nativ (MCP)**: lokaler MCP-Server im Hauptprozess (nur `127.0.0.1`, Bearer-Token) mit 22 `coterm_*`-Werkzeugen – paralleles Öffnen von Sitzungen, Befehle im Batch über bis zu 200 Fenster, asynchrone Langläufer, Betriebsabsichts- und Agent-Kennzeichnung, menschliche Freigabe und vollständige Audit-Spur; von einer KI geöffnete Sitzungen erscheinen live im CoTerm-Fenster.
+- **Trajektorie & Aktivitätsgraph**: Timeline-, Graph- und Zusammenfassungsansicht über Sitzungen, Befehle, Dateien, Freigaben und Absichten – vereint mit Git-, Dagu- und PostgreSQL-Quellen.
 - **Plugins & Highlighting**: natives Highlighting-Plugin mit Import von Tabby-Regeln; Plugins laufen isoliert in einem eigenen Host-Prozess.
 
 ## Repository-Struktur

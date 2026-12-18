@@ -104,15 +104,19 @@ test('AI 审批闭环：危险命令需人工确认，批准后才下发且全�
 
   // 3) 下发危险命令 reload：必须挂起审批，不直接发送
   const out = parseTool(
-    await client.callTool({ name: 'coterm_send_command', arguments: { sessionId, command: 'reload', agentName: 'e2e-agent' } }),
+    await client.callTool({
+      name: 'coterm_send_command',
+      arguments: { sessionId, command: 'reload', agentName: 'e2e-agent', intent: '重启测试设备' },
+    }),
   ) as { status: string; approvalId?: string }
   expect(out.status).toBe('pending_approval')
   const approvalId = out.approvalId ?? ''
   expect(approvalId).not.toBe('')
 
-  // UI 自动弹出审批卡；此时设备尚未收到 reload（终端缓冲区里没有）
+  // UI 自动弹出审批卡并显示操作意图；此时设备尚未收到 reload（终端缓冲区里没有）
   await expect(win.getByTestId('ai-panel')).toBeVisible({ timeout: 10_000 })
   await expect(win.getByTestId(`ai-approval-${approvalId}`)).toBeVisible({ timeout: 10_000 })
+  await expect(win.getByTestId(`ai-approval-${approvalId}`)).toContainText('重启测试设备')
   expect(await bufferText(win)).not.toContain('reload')
 
   // 4) 人类批准 → 命令才下发到设备
@@ -120,10 +124,10 @@ test('AI 审批闭环：危险命令需人工确认，批准后才下发且全�
   await expect(win.getByTestId(`ai-approval-${approvalId}`)).toHaveCount(0, { timeout: 10_000 })
   await expect.poll(async () => bufferText(win), { timeout: 15_000 }).toContain('reload')
 
-  // 5) AI 活动面板显示该操作
+  // 5) AI 活动面板显示该命令与操作意图
   await expect
-    .poll(async () => win.locator('[data-testid="ai-feed-item"]').first().textContent(), { timeout: 10_000 })
-    .toContain('reload')
+    .poll(async () => win.locator('[data-testid="ai-feed-item"]', { hasText: 'reload' }).textContent(), { timeout: 10_000 })
+    .toContain('重启测试设备')
 
   // 6) 会话记录持久化 actor=ai（可回放/沉淀）
   await expect
